@@ -3,7 +3,7 @@ import { ipa } from './ipa.js';
 import * as tts from './speech.js';
 import { makeI18n, L1S, L1_INFO, POS } from './i18n.js';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const KEY = {
   session: 'lexia:v1:session',
   profile: u => `lexia:v1:profile:${u}`,
@@ -25,7 +25,7 @@ const USERS = {
 
 const LEVELS = [
   { id: 'A1', ready: true, file: './vocab/a1.json' },
-  { id: 'A2', ready: false },
+  { id: 'A2', ready: true, file: './vocab/a2.json' },
   { id: 'B1', ready: false },
 ];
 

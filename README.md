@@ -11,7 +11,7 @@ Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which st
 
 | Section | Status | Content |
 |---|---|---|
-| Vocabulario | **A1 ready**; A2 and B1 coming next | 1000 words per level, plus a Mixed mode across levels |
+| Vocabulario | **A1 and A2 ready**; B1 coming next | 1000 words per level, plus a Mixed mode across levels |
 | Expresiones | coming | about 100 collocations and short phrases per level |
 | Tiempos verbales | coming | from the present tense up to B1, with `vosotros`, regular and irregular verbs |
 
@@ -29,7 +29,9 @@ Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which st
   `todavía` and `apellido` for Portuguese speakers, `éxito` and `librería` for
   English speakers, and `familia` and `carta` for Ukrainian speakers.
 
-## The A1 word list
+## The word lists
+
+### A1
 
 `vocab/a1.json` has 1000 entries. It starts from the ELELex A1 list
 (CEFRLex, Université catholique de Louvain, CC BY-NC-SA 4.0), which is ordered by
@@ -47,16 +49,33 @@ frequency in textbooks for learners of Spanish, and was then curated:
 - **Learning order:** new cards are introduced in frequency order, with
   greetings, pronouns, numbers and days moved to the start.
 
-**Translations.** The Persian meanings come from the original Leitner project. The
+### A2
+
+`vocab/a2.json` has 1000 entries from ELELex A2, built by `tools/curate_a2.py`:
+
+- 42 words that moved down to A1 are skipped (for example `el domingo` and `la ducha`).
+- 245 entries are dropped: Latin American variants (`celular`, `manejar`, `jugo`, `vos`),
+  crime and war vocabulary, religious and regional terms, and rarities.
+- People are shown in both genders (`el empleado, la empleada`), and common reflexive
+  verbs in their reflexive form (`mudarse`, `equivocarse`).
+- Spain-specific words keep a note naming the Latin American form (`conducir`, `aparcar`,
+  `los vaqueros`).
+
+Each word id belongs to one level only; `build_vocab.py` checks this.
+
+### Translations
+
+The Persian meanings come from the original Leitner project. The
 English, Portuguese and Ukrainian meanings and all notes were written with AI help
 and **have not yet been reviewed by native speakers**. Corrections are welcome:
-edit `tools/data/a1_gloss_*.tsv` or `tools/data/a1_notes.tsv` and rebuild.
+edit `tools/data/<level>_gloss_*.tsv` or `tools/data/<level>_notes.tsv` and rebuild.
 
 ### Rebuilding the data
 
 ```
 python3 tools/curate_a1.py      # tools/src/elelex-es-fa.json -> tools/work/a1_base.tsv
-python3 tools/build_vocab.py    # + tools/data/*.tsv          -> vocab/a1.json
+python3 tools/curate_a2.py      #                             -> tools/work/a2_base.tsv
+python3 tools/build_vocab.py    # + tools/data/*.tsv          -> vocab/a1.json, vocab/a2.json
 ```
 
 `build_vocab.py` stops with an error if any word lacks a translation in any language.
@@ -79,7 +98,7 @@ the same word ids.
 - `js/app.js`: app logic and the Leitner scheduler (5 boxes, 1/2/4/8/16 days)
 - `js/i18n.js`: interface text in Spanish and the four learner languages
 - `js/ipa.js`, `js/speech.js`: Castilian transcription and `es-ES`-only speech
-- `vocab/a1.json`: words; `tools/`: curation and build scripts with their sources
+- `vocab/a1.json`, `vocab/a2.json`: words; `tools/`: curation and build scripts with their sources
 - `sw.js`: offline cache. Bump `VERSION` after every change. Only `lexia-*` caches
   are touched, because other apps share the `homaei.github.io` origin.
 

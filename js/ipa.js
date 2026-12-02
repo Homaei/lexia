@@ -22,6 +22,7 @@ const EXCEPTIONS = {
 const ACCENTED = { 'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u' };
 const isVowelLetter = ch => 'aeiouáéíóúü'.includes(ch);
 const FRONT = 'eiéí';
+const isFront = ch => !!ch && FRONT.includes(ch);   // note: ''.includes('') is true, so guard empty
 const UNSTRESSED = new Set(['el', 'la', 'los', 'las', 'lo', 'un', 'de', 'del', 'a', 'al', 'en', 'y', 'o', 'que', 'por',
   'con', 'sin', 'me', 'te', 'se', 'nos', 'os', 'le', 'les', 'mi', 'tu', 'su', 'mis', 'tus', 'sus']);
 
@@ -41,14 +42,15 @@ function units(word) {
       if (vowelLike) { out.push({ v: 'i', strong: false, acc: false, y: true }); continue; }
       out.push({ c: 'ʝ' }); continue;
     }
+    if (c === 'h' && i === 0 && n === 'i' && isVowelLetter(w[2] || '')) { out.push({ c: 'ʝ' }); i++; continue; }   // hielo, hierba
     if (c === 'h') continue;                       // silent (ch handled below)
     if (c === 'c' && n === 'h') { out.push({ c: 'tʃ' }); i++; continue; }
     if (c === 'l' && n === 'l') { out.push({ c: 'ʝ' }); i++; continue; }
     if (c === 'r' && n === 'r') { out.push({ c: 'r' }); i++; continue; }
     if (c === 'q' && n === 'u') { out.push({ c: 'k' }); i++; continue; }
-    if (c === 'g' && n === 'u' && FRONT.includes(w[i + 2] || '')) { out.push({ c: 'g' }); i++; continue; }
-    if (c === 'c') { out.push({ c: FRONT.includes(n) ? 'θ' : 'k' }); continue; }
-    if (c === 'g') { out.push({ c: FRONT.includes(n) ? 'x' : 'g' }); continue; }
+    if (c === 'g' && n === 'u' && isFront(w[i + 2])) { out.push({ c: 'g' }); i++; continue; }
+    if (c === 'c') { out.push({ c: isFront(n) ? 'θ' : 'k' }); continue; }
+    if (c === 'g') { out.push({ c: isFront(n) ? 'x' : 'g' }); continue; }
     if (c === 'z') { out.push({ c: 'θ' }); continue; }
     if (c === 'j') { out.push({ c: 'x' }); continue; }
     if (c === 'ñ') { out.push({ c: 'ɲ' }); continue; }

@@ -1,12 +1,12 @@
 """Build vocab/<level>.json from the curated base list, the gloss files and the notes.
 
-Inputs (A1):
-  tools/work/a1_base.tsv     key, term, pos, fa, source   (made by curate_a1.py)
-  tools/data/a1_gloss_*.tsv  key|en|pt|uk[|pos]          (pos overrides the base pos)
-  tools/data/a1_notes.tsv    key|lang|note               (false friends, Spain vs Latin America)
+Inputs, per level (a1, a2, ...):
+  tools/work/<lv>_base.tsv     key, term, pos, fa, source   (made by curate_<lv>.py)
+  tools/data/<lv>_gloss_*.tsv  key|en|pt|uk[|pos]          (pos overrides the base pos)
+  tools/data/<lv>_notes.tsv    key|lang|note               (false friends, Spain vs Latin America)
 
-Output: vocab/a1.json
-Run:    python3 tools/curate_a1.py && python3 tools/build_vocab.py
+Output: vocab/<lv>.json
+Run:    python3 tools/curate_a1.py && python3 tools/curate_a2.py && python3 tools/build_vocab.py
 """
 import glob
 import json
@@ -79,4 +79,13 @@ def build(level):
 
 
 if __name__ == '__main__':
-    build('A1')
+    levels = sys.argv[1:] or [lv for lv in ('A1', 'A2', 'B1') if os.path.exists(os.path.join(HERE, 'work', f'{lv.lower()}_base.tsv'))]
+    seen = {}
+    for lv in levels:
+        build(lv)
+    # a word id must belong to one level only: progress is stored per id
+    for lv in levels:
+        for row in json.load(open(os.path.join(ROOT, 'vocab', f'{lv.lower()}.json'), encoding='utf-8'))['words']:
+            if row[0] in seen:
+                sys.exit(f'id {row[0]} is in both {seen[row[0]]} and {lv}')
+            seen[row[0]] = lv
