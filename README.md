@@ -11,7 +11,7 @@ Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which st
 
 | Section | Status | Content |
 |---|---|---|
-| Vocabulario | **A1 and A2 ready**; B1 coming next | 1000 words per level, plus a Mixed mode across levels |
+| Vocabulario | **ready**: A1, A2 (1000 words each), B1 (758) | plus a Mixed mode across levels |
 | Expresiones | coming | about 100 collocations and short phrases per level |
 | Tiempos verbales | coming | from the present tense up to B1, with `vosotros`, regular and irregular verbs |
 
@@ -61,6 +61,14 @@ frequency in textbooks for learners of Spanish, and was then curated:
 - Spain-specific words keep a note naming the Latin American form (`conducir`, `aparcar`,
   `los vaqueros`).
 
+### B1
+
+`vocab/b1.json` has **758** entries, fewer than A1 and A2. ELELex B1 itself is
+smaller (853 entries), and after removing words already in A1 or A2 and the same
+categories as for A2, 758 remain. The list is not padded with B2 words, because that
+would mislabel their level. Some lemma artefacts became the expressions they come
+from (`llevar a cabo`, `ni siquiera`, `a partir de`).
+
 Each word id belongs to one level only; `build_vocab.py` checks this.
 
 ### Translations
@@ -75,7 +83,8 @@ edit `tools/data/<level>_gloss_*.tsv` or `tools/data/<level>_notes.tsv` and rebu
 ```
 python3 tools/curate_a1.py      # tools/src/elelex-es-fa.json -> tools/work/a1_base.tsv
 python3 tools/curate_a2.py      #                             -> tools/work/a2_base.tsv
-python3 tools/build_vocab.py    # + tools/data/*.tsv          -> vocab/a1.json, vocab/a2.json
+python3 tools/curate_b1.py      #                             -> tools/work/b1_base.tsv
+python3 tools/build_vocab.py    # + tools/data/*.tsv          -> vocab/a1.json, a2.json, b1.json
 ```
 
 `build_vocab.py` stops with an error if any word lacks a translation in any language.
@@ -98,7 +107,7 @@ the same word ids.
 - `js/app.js`: app logic and the Leitner scheduler (5 boxes, 1/2/4/8/16 days)
 - `js/i18n.js`: interface text in Spanish and the four learner languages
 - `js/ipa.js`, `js/speech.js`: Castilian transcription and `es-ES`-only speech
-- `vocab/a1.json`, `vocab/a2.json`: words; `tools/`: curation and build scripts with their sources
+- `vocab/a1.json`, `a2.json`, `b1.json`: words; `tools/`: curation and build scripts with their sources
 - `sw.js`: offline cache. Bump `VERSION` after every change. Only `lexia-*` caches
   are touched, because other apps share the `homaei.github.io` origin.
 
