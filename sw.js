@@ -1,19 +1,24 @@
-/* Service Worker: جعبه لایتنر اسپانیایی
-   هر بار که index.html را تغییر دادید، شماره VERSION را بالا ببرید. */
-const VERSION = 'leitner-v5.2.0';
+/* Service worker for Laxia.
+   Bump VERSION after every change to the app files.
+   This site shares its origin (homaei.github.io) with other apps, so cache names
+   are prefixed with "laxia-" and only "laxia-" caches are ever deleted. */
+const VERSION = 'laxia-v0.1.0';
 const SHELL_CACHE = `${VERSION}-shell`;
-const FONT_CACHE = 'leitner-fonts';
+const FONT_CACHE = 'laxia-fonts';
 const SHELL = [
   './',
   './index.html',
+  './css/app.css',
+  './js/app.js',
+  './js/i18n.js',
+  './js/ipa.js',
+  './js/speech.js',
+  './js/sha256.js',
+  './vocab/a1.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
-  './dict/es.txt',
-  './dict/en.txt',
-  './vocab/en.json',
-  './vocab/es.json'
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', event => {
@@ -23,7 +28,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== SHELL_CACHE && k !== FONT_CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('laxia-') && k !== SHELL_CACHE && k !== FONT_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -33,7 +38,7 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Google Fonts: stale-while-revalidate (works offline after first load)
+  // Google Fonts: stale-while-revalidate
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     event.respondWith(
       caches.open(FONT_CACHE).then(async cache => {
@@ -49,8 +54,10 @@ self.addEventListener('fetch', event => {
   }
 
   if (url.origin !== self.location.origin) return;
+  const scope = new URL(self.registration.scope);
+  if (!url.pathname.startsWith(scope.pathname)) return;
 
-  // Page navigations: network first (to get updates), fall back to cache offline
+  // Page navigations: network first, cache when offline
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).then(res => {
@@ -62,9 +69,9 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Other same-origin files: cache first
+  // App files: cache first (the version query on vocab files changes with each release)
   event.respondWith(
-    caches.match(req).then(cached => cached || fetch(req).then(res => {
+    caches.match(req, { ignoreSearch: url.pathname.endsWith('.json') }).then(cached => cached || fetch(req).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(SHELL_CACHE).then(c => c.put(req, copy)); }
       return res;
     }))
