@@ -2,7 +2,7 @@
    Bump VERSION after every change to the app files.
    This site shares its origin (homaei.github.io) with other apps, so cache names
    are prefixed with "lexia-" and only "lexia-" caches are ever deleted. */
-const VERSION = 'lexia-v0.4.0';
+const VERSION = 'lexia-v0.5.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const FONT_CACHE = 'lexia-fonts';
 const SHELL = [
@@ -19,6 +19,7 @@ const SHELL = [
   './vocab/a1.json',
   './vocab/a2.json',
   './vocab/b1.json',
+  './vocab/phrases.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

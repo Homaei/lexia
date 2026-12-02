@@ -5,7 +5,7 @@ import { makeI18n, L1S, L1_INFO, POS } from './i18n.js';
 import { conjugate, TENSE_PERSONS, classify, DRILL_EXCLUDE } from './conjugate.js';
 import { UNITS, PERSON_HINT, IMP_PERSON_HINT } from './lessons.js';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.5.0';
 const KEY = {
   session: 'lexia:v1:session',
   profile: u => `lexia:v1:profile:${u}`,
@@ -101,6 +101,7 @@ function freshProfile() {
     v: 1, l1: null, hints: true, showIpa: true, legacyChecked: false, hintDismissed: false, savedAt: null,
     vocab: freshSection({ direction: 'fwd', newPerDay: 10, autoSpeak: false, voice: null }),
     tenses: freshSection({ newPerDay: 8, answerMode: 'type', autoSpeak: false }),
+    phrases: freshSection({ newPerDay: 8, answerMode: 'type', autoSpeak: false }),
   };
 }
 function normalizeSection(cur, fresh) {
@@ -110,7 +111,7 @@ function normalizeSection(cur, fresh) {
 function normalizeProfile(p) {
   const f = freshProfile();
   if (!p || typeof p !== 'object') return f;
-  return { ...f, ...p, l1: L1S.includes(p.l1) ? p.l1 : null, vocab: normalizeSection(p.vocab, f.vocab), tenses: normalizeSection(p.tenses, f.tenses) };
+  return { ...f, ...p, l1: L1S.includes(p.l1) ? p.l1 : null, vocab: normalizeSection(p.vocab, f.vocab), tenses: normalizeSection(p.tenses, f.tenses), phrases: normalizeSection(p.phrases, f.phrases) };
 }
 function loadProfile(u) {
   try { const raw = store.get(KEY.profile(u)); if (raw) return normalizeProfile(JSON.parse(raw)); } catch (e) { console.error(e); }
@@ -174,14 +175,41 @@ function loadLevel(lv) {
     .catch(err => { console.error(err); delete loading[lv]; toast(I.t('loadFailed')); return false; });
   return loading[lv];
 }
-const loadAll = () => Promise.all(LEVELS.filter(l => l.ready).map(l => loadLevel(l.id)));
+/* phrases: one file for all levels */
+const PHRASES = new Map();        // id -> phrase
+const PHRASE_IDS = {};            // level -> ids
+let phrasesLoading = null;
+function loadPhrases() {
+  if (PHRASE_IDS.A1) return Promise.resolve(true);
+  if (phrasesLoading) return phrasesLoading;
+  phrasesLoading = fetch(`./vocab/phrases.json?v=${APP_VERSION}`)
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => {
+      for (const [lv, rows] of Object.entries(j.levels)) {
+        PHRASE_IDS[lv] = rows.map((r, i) => {
+          const [id, phrase, example, fa, en, pt, uk, xfa, xen, xpt, xuk, notes] = r;
+          PHRASES.set(id, { id, phrase, example, fa, en, pt, uk, ex: { fa: xfa, en: xen, pt: xpt, uk: xuk }, notes: notes || null, lv, order: i });
+          return id;
+        });
+      }
+      return true;
+    })
+    .catch(err => { console.error(err); phrasesLoading = null; toast(I.t('loadFailed')); return false; });
+  return phrasesLoading;
+}
+const loadAll = () => Promise.all([...LEVELS.filter(l => l.ready).map(l => loadLevel(l.id)), loadPhrases()]);
 const readyLevels = () => LEVELS.filter(l => l.ready && LEVEL_IDS[l.id]).map(l => l.id);
 const allLoaded = () => LEVELS.filter(l => l.ready).every(l => LEVEL_IDS[l.id]);
+const phrasesLoaded = () => !!PHRASE_IDS.A1;
+/* phrase helpers: "[tener] hambre" */
+const phrasePlain = p => p.replace(/[\[\]]/g, '');
+const phraseGap = p => (p.match(/\[([^\]]+)\]/) || [])[1] || '';
+const examplePlain = e => e.replace(/[{}]/g, '');
 
 /* ids of a vocabulary deck in the order new cards are introduced; Mixed interleaves the levels */
-function deckIds(key) {
-  if (key !== 'MIX') return LEVEL_IDS[key] || [];
-  const lists = readyLevels().map(lv => LEVEL_IDS[lv]);
+function deckIds(key, src = LEVEL_IDS) {
+  if (key !== 'MIX') return src[key] || [];
+  const lists = ['A1', 'A2', 'B1'].filter(lv => src[lv]).map(lv => src[lv]);
   const out = [], max = Math.max(0, ...lists.map(l => l.length));
   for (let i = 0; i < max; i++) for (const l of lists) if (i < l.length) out.push(l[i]);
   return out;
@@ -221,7 +249,7 @@ function unitIds(uid) {
 let section = 'vocab';            // 'vocab' | 'tenses'
 const SEC = (s = section) => profile[s];
 const V = () => profile.vocab;
-const idsFor = (key, s = section) => (s === 'vocab' ? deckIds(key) : unitIds(key));
+const idsFor = (key, s = section) => (s === 'vocab' ? deckIds(key) : s === 'phrases' ? deckIds(key, PHRASE_IDS) : unitIds(key));
 const boxOf = (id, s = section) => (SEC(s).prog[id] ? SEC(s).prog[id].b : 0);
 function allowanceToday(s = section) {
   const t = today(), v = SEC(s);
@@ -415,7 +443,7 @@ function miniBars(counts) {
   return [1, 2, 3, 4, 5].map(b => `<i style="background:${BOX_COLORS[b]};height:${counts[b] ? Math.max(8, Math.round(counts[b] / max * 100)) : 4}%"></i>`).join('');
 }
 function sectionCard(sec, nameKey, key, totalLabel) {
-  const ready = allLoaded() || (sec === 'vocab' && readyLevels().length);
+  const ready = sec === 'phrases' ? phrasesLoaded() : allLoaded() || (sec === 'vocab' && readyLevels().length);
   const sm = ready ? summarize(key, sec) : null;
   return `<button type="button" class="sec-card" data-sec="${sec}">
       <div class="head">
@@ -441,10 +469,11 @@ function renderHome() {
     </button>`;
   $('#sections').innerHTML =
     sectionCard('vocab', 'secVocab', 'MIX', sm => I.es('wordCount', { n: sm.total })) +
-    sectionCard('tenses', 'secTenses', 'ALL', sm => `${UNITS.length} temas · ${sm.total} tarjetas`) +
-    soonCard('secPhrases');
+    sectionCard('phrases', 'secPhrases', 'MIX', sm => I.es('phraseCount', { n: sm.total, phrases: sm.total })) +
+    sectionCard('tenses', 'secTenses', 'ALL', sm => `${UNITS.length} temas · ${sm.total} tarjetas`);
   $('#sections').querySelectorAll('.sec-card').forEach(b => b.onclick = () => {
     if (b.dataset.sec === 'vocab') { section = 'vocab'; showScreen('levels'); }
+    else if (b.dataset.sec === 'phrases') { section = 'phrases'; showScreen('levels'); }
     else if (b.dataset.sec === 'tenses') { section = 'tenses'; showScreen('units'); }
     else toast(I.t('soonMsg'));
   });
@@ -454,9 +483,11 @@ $('#hint-close').addEventListener('click', () => { profile.hintDismissed = true;
 
 /* ---------------------------------------------------------------- vocabulary levels */
 function renderLevels() {
-  section = 'vocab';
+  if (section !== 'phrases') section = 'vocab';
+  const ph = section === 'phrases';
+  const count = key => (ph ? I.es('phraseCount', { n: summarize(key).total, phrases: summarize(key).total }) : I.es('wordCount', { n: summarize(key).total }));
   $('#levels-back').innerHTML = ICON.back + label('home');
-  $('#h-levels').innerHTML = label('secVocab');
+  $('#h-levels').innerHTML = label(ph ? 'secPhrases' : 'secVocab');
   $('#levels-sub').innerHTML = label('pickLevel');
   const rows = LEVELS.map(L => {
     if (!L.ready || !LEVEL_IDS[L.id]) {
@@ -465,15 +496,15 @@ function renderLevels() {
         <span class="info"><b>${label('lv' + L.id)}</b></span>
         <span class="pill">${label('soon')}</span></button>`;
     }
-    return levelRow(L.id, label('lv' + L.id), L.id, '', '', I.es('wordCount', { n: summarize(L.id).total }));
+    return levelRow(L.id, label('lv' + L.id), L.id, '', '', count(L.id));
   });
-  if (readyLevels().length) rows.push(levelRow('MIX', label('lvMIX'), '∞', 'mix', `<small>${label('lvMIXsub')}</small>`, I.es('wordCount', { n: summarize('MIX').total })));
-  $('#level-list').innerHTML = rows.join('');
+  if (readyLevels().length) rows.push(levelRow('MIX', label('lvMIX'), '∞', 'mix', `<small>${label('lvMIXsub')}</small>`, count('MIX')));
+  $('#level-list').innerHTML = ph && !phrasesLoaded() ? '<div class="empty">…</div>' : rows.join('');
   $('#level-list').querySelectorAll('.lvl').forEach(b => b.onclick = () => {
     if (b.classList.contains('soon')) { toast(I.t('soonMsg')); return; }
-    openDeck('vocab', b.dataset.lv);
+    openDeck(section, b.dataset.lv);
   });
-  $('#sources').innerHTML = l1text('sources');
+  $('#sources').innerHTML = l1text(ph ? 'phrasesNote' : 'sources');
 }
 function levelRow(key, nameHTML, code, cls, extra, countText) {
   const sm = summarize(key), started = sm.total - sm.counts[0];
@@ -514,7 +545,7 @@ document.querySelectorAll('[data-back-levels]').forEach(b => b.addEventListener(
 }));
 function deckTitle() {
   if (section === 'tenses') return UNIT(deckKey).name.es;
-  return `${I.es('secVocab')} · ${deckKey === 'MIX' ? I.es('lvMIX') : deckKey}`;
+  return `${I.es(section === 'phrases' ? 'secPhrases' : 'secVocab')} · ${deckKey === 'MIX' ? I.es('lvMIX') : deckKey}`;
 }
 function deckSub() {
   if (section === 'tenses') { const u = UNIT(deckKey); return `${u.name[L1() || 'en'] ? `<span class="l1" lang="${L1()}">${rich(u.name[L1() || 'en'])}</span> · ` : ''}<span dir="ltr">${u.lv}</span>`; }
@@ -677,6 +708,7 @@ function renderReview() {
   const boxTag = b === 0 ? I.es('newCard') : b === MASTERED ? I.es('learnedTag') : I.es('box', { n: b });
   const bx = b >= 1 && b <= 5 ? BOX_COLORS[b] : 'var(--accent)';
   if (section === 'tenses') renderTenseCard(root, id, boxTag, bx);
+  else if (section === 'phrases') renderPhraseCard(root, id, boxTag, bx);
   else renderWordCard(root, id, boxTag, bx);
   $('#rv-close').onclick = () => { if (S.i > 0) toast(I.t('progressSaved')); endSession(); };
   $('#rv-undo').onclick = undo;
@@ -760,6 +792,60 @@ function renderTenseCard(root, id, boxTag, bx) {
   if (SEC().settings.autoSpeak && S.flipped && S.spokeFor !== id) { S.spokeFor = id; say(speakText); }
 }
 
+/* a phrase card: meaning in the learner's language, the phrase with a gap to fill */
+const exampleHTML = ex => esc(ex).replace(/\{([^}]+)\}/, '<mark>$1</mark>');
+function phraseGapHTML(phrase, reveal) {
+  const m = phrase.match(/^(.*?)\[([^\]]+)\](.*)$/);
+  if (!m) return esc(phrase);
+  return `${esc(m[1])}${reveal ? `<mark>${esc(m[2])}</mark>` : `<span class="gap">${' '.repeat(Math.max(4, m[2].length + 2))}</span>`}${esc(m[3])}`;
+}
+function renderPhraseCard(root, id, boxTag, bx) {
+  const l = L1() || 'en';
+  const x = PHRASES.get(id);
+  if (!x) { S.i++; renderReview(); return; }
+  const typeMode = SEC().settings.answerMode === 'type';
+  const note = x.notes && x.notes[l] ? `<div class="fnote" lang="${l}">${rich(x.notes[l])}</div>` : '';
+  const front = `
+    <div class="gloss" lang="${l}" dir="auto">${rich(x[l])}</div>
+    <div class="col-chunk lat" lang="es" dir="ltr">${phraseGapHTML(x.phrase, false)}</div>
+    ${typeMode ? '' : `<div class="tap">${esc(I.t('tapToFlip'))}</div>`}`;
+  let result = '';
+  if (S.typed) {
+    const t = S.typed;
+    result = t.res === 'ok' ? `<div class="res ok">${label('resOk')}</div>`
+      : t.res === 'accent' ? `<div class="res warn" lang="${l}">${esc(I.t('resAccent'))} <s dir="ltr">${esc(t.val)}</s></div>`
+        : `<div class="res bad" lang="${l}">${esc(I.t('resWrong', { x: '' }))}<s dir="ltr">${esc(t.val || '—')}</s></div>`;
+  }
+  const back = `
+    <button class="speak" type="button" data-speak aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>
+    <div class="col-chunk lat" lang="es" dir="ltr">${phraseGapHTML(x.phrase, true)}</div>
+    <div class="small" lang="${l}">${rich(x[l])}</div>
+    ${result}
+    <div class="col-sent lat" lang="es" dir="ltr">${exampleHTML(x.example)}</div>
+    <div class="col-tr" lang="${l}">${rich(x.ex[l])}</div>
+    ${note}`;
+  root.innerHTML = reviewShell(id, boxTag, bx, x.lv, front, back);
+  const speakText = examplePlain(x.example);
+  wireCard(() => say(speakText), typeMode);
+  if (typeMode && !S.flipped) {
+    $('#rv-actions').innerHTML = `
+      <div class="col-input"><input id="conj-ans" class="lat" lang="es" dir="ltr" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(I.t('gapPh'))}" aria-label="${esc(I.t('gapPh'))}">
+      <button type="button" class="btn btn-primary" id="conj-check">${label('check')}</button></div>
+      <button type="button" class="btn btn-ghost btn-small reveal" id="rv-reveal" style="width:100%">${label('showAnswer')}</button>`;
+    const input = $('#conj-ans'), want = normAnswer(phraseGap(x.phrase));
+    const check = () => {
+      const val = input.value.trim(), got = normAnswer(val);
+      S.typed = { val, res: got === want ? 'ok' : got && fold(got) === fold(want) ? 'accent' : 'wrong' };
+      flip();
+    };
+    $('#conj-check').onclick = check;
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(); } });
+    $('#rv-reveal').onclick = () => { S.typed = null; flip(); };
+    setTimeout(() => input.focus({ preventScroll: true }), 50);
+  }
+  if (SEC().settings.autoSpeak && S.flipped && S.spokeFor !== id) { S.spokeFor = id; say(speakText); }
+}
+
 function wireCard(speakFn, typeMode = false) {
   const root = $('#review-inner');
   if (!typeMode || S.flipped) {
@@ -782,7 +868,7 @@ function wireAnswers() { $('#rv-yes').onclick = () => answer(true); $('#rv-no').
 function flip() {
   if (!S || S.flipped) return;
   S.flipped = true;
-  if (section === 'tenses') {                 // re-render to show the typing result on the back
+  if (section === 'tenses' || section === 'phrases') {   // re-render to show the typing result on the back
     renderReview();
     $('#flash')?.classList.remove('flipped');
     requestAnimationFrame(() => $('#flash')?.classList.add('flipped'));
@@ -847,7 +933,7 @@ function renderCards() {
   document.querySelectorAll('[data-back-levels]').forEach(b => { b.innerHTML = ICON.back + label(section === 'tenses' ? 'secTenses' : 'levels'); });
   const ids = idsFor(deckKey), sm = summarize(deckKey), l = L1() || 'en';
   $('#h-cards').innerHTML = `<span dir="ltr">${esc(deckTitle())}</span>`;
-  $('#cards-total').innerHTML = `<span dir="ltr">${esc(section === 'tenses' ? I.es('verbCount', { n: ids.length, verbs: ids.length }) : I.es('wordCount', { n: ids.length }))}</span>`;
+  $('#cards-total').innerHTML = `<span dir="ltr">${esc(section === 'tenses' ? I.es('verbCount', { n: ids.length, verbs: ids.length }) : section === 'phrases' ? I.es('phraseCount', { n: ids.length, phrases: ids.length }) : I.es('wordCount', { n: ids.length }))}</span>`;
   $('#search').placeholder = I.t('searchPh');
   $('#search').setAttribute('lang', l);
   const chipDefs = [['all', I.es('fAll'), ids.length], ['0', I.es('fNew'), sm.counts[0]]]
@@ -860,6 +946,7 @@ function renderCards() {
   // one row per card: a word, or a verb in this tense
   let rows = ids.map(id => {
     if (section === 'tenses') { const { verb } = parseCard(id); return { id, es: verb, w: VERB_WORD.get(verb) }; }
+    if (section === 'phrases') { const x = PHRASES.get(id); return x ? { id, es: phrasePlain(x.phrase), w: x } : null; }
     const w = WORDS.get(id); return w ? { id, es: w.es, w } : null;
   }).filter(Boolean);
   if (filter !== 'all') rows = rows.filter(r => boxOf(r.id) === +filter);
@@ -870,9 +957,9 @@ function renderCards() {
   $('#list').innerHTML = shown.map(r => {
     const b = boxOf(r.id);
     const badge = b === 0 ? '<span class="badge new">·</span>' : b === MASTERED ? '<span class="badge mastered">✓</span>' : `<span class="badge" style="--bx:${BOX_COLORS[b]}">${b}</span>`;
-    return `<button type="button" class="item" data-id="${esc(r.id)}"><span class="t"><span class="lat" lang="es">${esc(r.es)}</span><span class="f" lang="${l}" dir="auto">${rich(gloss(r.w))}</span></span>${section === 'vocab' && deckKey === 'MIX' ? `<span class="badge lv">${r.w.lv}</span>` : ''}${badge}</button>`;
+    return `<button type="button" class="item" data-id="${esc(r.id)}"><span class="t"><span class="lat" lang="es">${esc(r.es)}</span><span class="f" lang="${l}" dir="auto">${rich(gloss(r.w))}</span></span>${section !== 'tenses' && deckKey === 'MIX' ? `<span class="badge lv">${r.w.lv}</span>` : ''}${badge}</button>`;
   }).join('') + (rows.length > LIMIT ? `<div class="list-more" lang="${l}">${esc(I.t('moreItems', { n: rows.length - LIMIT }))}</div>` : '');
-  $('#list').querySelectorAll('.item').forEach(b => b.onclick = () => (section === 'tenses' ? openVerb(b.dataset.id) : openWord(b.dataset.id)));
+  $('#list').querySelectorAll('.item').forEach(b => b.onclick = () => (section === 'tenses' ? openVerb(b.dataset.id) : section === 'phrases' ? openPhrase(b.dataset.id) : openWord(b.dataset.id)));
 }
 $('#search').addEventListener('input', renderCards);
 
@@ -893,6 +980,24 @@ function openWord(id) {
     <p class="prose" lang="${l}">${esc(statusText(p))}</p>
     <button type="button" class="btn btn-ghost" id="w-close" style="width:100%">${label('close')}</button>`);
   sheet.querySelector('#w-speak').onclick = () => say(w.es);
+  sheet.querySelector('#w-close').onclick = closeSheet;
+}
+function openPhrase(id) {
+  const x = PHRASES.get(id), l = L1() || 'en', p = SEC().prog[id];
+  const sheet = openSheet(`
+    <div class="word-view">
+      <button class="speak-inline" type="button" id="w-speak" aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>
+      <div style="flex:1;min-width:0">
+        <div class="lat big" lang="es" dir="ltr">${phraseGapHTML(x.phrase, true)}</div>
+        <div class="wl1" lang="${l}">${rich(x[l])}</div>
+        <div class="wex lat" lang="es" dir="ltr">${exampleHTML(x.example)}</div>
+        <div class="wpos" lang="${l}">${rich(x.ex[l])}</div>
+        ${x.notes && x.notes[l] ? `<div class="wnote" lang="${l}">${rich(x.notes[l])}</div>` : ''}
+      </div>
+    </div>
+    <p class="prose" lang="${l}">${esc(statusText(p))}</p>
+    <button type="button" class="btn btn-ghost" id="w-close" style="width:100%">${label('close')}</button>`);
+  sheet.querySelector('#w-speak').onclick = () => say(examplePlain(x.example));
   sheet.querySelector('#w-close').onclick = closeSheet;
 }
 function openVerb(id) {
@@ -931,7 +1036,7 @@ function wireStepper(id, obj) {
 function renderSettings() {
   $('#settings-back').innerHTML = ICON.back + label(settingsReturn === 'deck' ? 'back' : 'home');
   $('#h-settings').innerHTML = label('settings');
-  const st = V().settings, ts = profile.tenses.settings, l = L1() || 'en', info = L1_INFO[l];
+  const st = V().settings, ts = profile.tenses.settings, ps = profile.phrases.settings, l = L1() || 'en', info = L1_INFO[l];
   const voices = tts.castilianVoices();
   const sel = tts.pickVoice(st.voice);
   const voiceStatus = !tts.supported() ? `<div class="voice-status warn" lang="${l}">${esc(I.t('voiceUnsupported'))}</div>`
@@ -957,6 +1062,23 @@ function renderSettings() {
       <div class="row">
         <div class="lbl">${label('sIpa')}<small lang="${l}">${esc(I.t('sIpaHelp'))} <span class="ipa">${esc(ipa('el cielo'))}</span></small></div>
         <label class="switch"><input type="checkbox" id="show-ipa" ${profile.showIpa ? 'checked' : ''} aria-label="${esc(I.es('sIpa'))}"><span></span></label>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>${label('secPhrases')}</h3>
+      <div class="row"><div class="lbl">${label('sAnswerMode')}<small lang="${l}">${esc(I.t('sAnswerHelp'))}</small>
+        <div class="seg" id="pmode-seg" role="group" style="margin-top:8px">
+          <button type="button" data-mode="type">${label('modeType')}</button>
+          <button type="button" data-mode="reveal">${label('showAnswer')}</button>
+        </div></div></div>
+      <div class="row">
+        <div class="lbl">${label('sCardsPerDay')}<small lang="${l}">${esc(I.t('sPhrasesHelp'))}</small></div>
+        ${stepper('pp', ps.newPerDay)}
+      </div>
+      <div class="row">
+        <div class="lbl">${label('sAutoSpeak')}<small lang="${l}">${esc(I.t('sAutoHelp'))}</small></div>
+        <label class="switch"><input type="checkbox" id="p-auto-speak" ${ps.autoSpeak ? 'checked' : ''} aria-label="${esc(I.es('sAutoSpeak'))}"><span></span></label>
       </div>
     </div>
 
@@ -1026,6 +1148,7 @@ function renderSettings() {
       <h3>${label('sReset')}</h3>
       <div class="btn-row" style="padding:10px 0 14px;flex-direction:column">
         <button class="btn btn-danger btn-small" id="reset-vocab" type="button">${label('resetBtn')}</button>
+        <button class="btn btn-danger btn-small" id="reset-phrases" type="button">${label('resetPhrasesBtn')}</button>
         <button class="btn btn-danger btn-small" id="reset-tenses" type="button">${label('resetTensesBtn')}</button>
       </div>
     </div>
@@ -1036,6 +1159,12 @@ function renderSettings() {
     b.setAttribute('aria-pressed', b.dataset.dir === st.direction);
     b.onclick = () => { st.direction = b.dataset.dir; save(); renderSettings(); };
   });
+  root.querySelectorAll('#pmode-seg button').forEach(b => {
+    b.setAttribute('aria-pressed', b.dataset.mode === ps.answerMode);
+    b.onclick = () => { ps.answerMode = b.dataset.mode; save(); renderSettings(); };
+  });
+  wireStepper('pp', ps);
+  $('#p-auto-speak').onchange = e => { ps.autoSpeak = e.target.checked; save(); };
   root.querySelectorAll('#mode-seg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.mode === ts.answerMode);
     b.onclick = () => { ts.answerMode = b.dataset.mode; save(); renderSettings(); };
@@ -1056,6 +1185,11 @@ function renderSettings() {
   $('#reset-vocab').onclick = () => {
     if (!confirm(I.t('resetConfirm', { name: USERS[user].name }))) return;
     profile.vocab = { ...freshProfile().vocab, settings: V().settings };
+    save(); toast(I.t('resetDone')); render();
+  };
+  $('#reset-phrases').onclick = () => {
+    if (!confirm(I.t('resetPhrasesConfirm', { name: USERS[user].name }))) return;
+    profile.phrases = { ...freshProfile().phrases, settings: profile.phrases.settings };
     save(); toast(I.t('resetDone')); render();
   };
   $('#reset-tenses').onclick = () => {

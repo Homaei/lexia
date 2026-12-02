@@ -12,8 +12,42 @@ Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which st
 | Section | Status | Content |
 |---|---|---|
 | Vocabulario | **ready**: A1, A2 (1000 words each), B1 (758) | plus a Mixed mode across levels |
-| Expresiones | coming | about 100 collocations and short phrases per level |
+| Expresiones | **ready**: 100 per level, A1 to B1 | plus a Mixed mode across levels |
 | Tiempos verbales | **ready**: 15 topics, A1 to B1 | conjugation drills with a short lesson per topic |
+
+## Phrases
+
+There are 300 collocations and short everyday phrases of Spain Spanish, 100 per level.
+
+**Each phrase has:**
+- a gap on the word you cannot guess from your own language: `[tener] hambre`,
+  `hacer [cola]`, `pagar [con] tarjeta`
+- a meaning in the learner's language
+- an example sentence with its translation
+
+**On the card**, you see the meaning and the phrase with the gap, then type the
+missing word or just reveal it. The back shows the phrase, the example (read aloud
+with the `es-ES` voice) and any note.
+
+**Order of new cards:** within a level they are introduced round-robin by the gap
+word. This way the same answer does not come twice in a row, and rivals such as
+`tengo frío` and `hace frío` are introduced apart.
+
+**Spain usage** is marked where Latin America differs. Some examples:
+
+| Spain | Latin America |
+|---|---|
+| `hacer cola` | `hacer fila` |
+| `hacer los deberes` | `hacer la tarea` |
+| `coger el autobús` | `tomar el autobús` |
+| `echar de menos` | `extrañar` |
+| `pasarlo bien` | `pasarla bien` |
+
+**Sources:** the phrases, examples and translations were selected and written for this
+app with AI help and have not yet been reviewed by native speakers. The source files
+are `tools/data/phrases_<level>.tsv` and `tools/data/phrases_notes.tsv`.
+`python3 tools/build_phrases.py` checks every line (one gap, one highlighted span,
+all ten fields) and builds `vocab/phrases.json`.
 
 ## Verb tenses
 
@@ -146,7 +180,7 @@ the same word ids.
 - `js/i18n.js`: interface text in Spanish and the four learner languages
 - `js/ipa.js`, `js/speech.js`: Castilian transcription and `es-ES`-only speech
 - `js/conjugate.js`, `js/lessons.js`: conjugation engine, tense topics and lessons; `tools/test_conjugate.mjs`: its tests
-- `vocab/a1.json`, `a2.json`, `b1.json`: words; `tools/`: curation and build scripts with their sources
+- `vocab/a1.json`, `a2.json`, `b1.json`: words; `vocab/phrases.json`: phrases; `tools/`: curation and build scripts with their sources
 - `sw.js`: offline cache. Bump `VERSION` after every change. Only `lexia-*` caches
   are touched, because other apps share the `homaei.github.io` origin.
 
