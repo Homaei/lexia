@@ -1,10 +1,10 @@
-/* Service worker for Laxia.
+/* Service worker for Lexia.
    Bump VERSION after every change to the app files.
    This site shares its origin (homaei.github.io) with other apps, so cache names
-   are prefixed with "laxia-" and only "laxia-" caches are ever deleted. */
-const VERSION = 'laxia-v0.1.0';
+   are prefixed with "lexia-" and only "lexia-" caches are ever deleted. */
+const VERSION = 'lexia-v0.1.0';
 const SHELL_CACHE = `${VERSION}-shell`;
-const FONT_CACHE = 'laxia-fonts';
+const FONT_CACHE = 'lexia-fonts';
 const SHELL = [
   './',
   './index.html',
@@ -28,7 +28,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k.startsWith('laxia-') && k !== SHELL_CACHE && k !== FONT_CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('lexia-') && k !== SHELL_CACHE && k !== FONT_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

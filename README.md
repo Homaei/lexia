@@ -1,11 +1,11 @@
-# Laxia: Spanish from Spain, step by step
+# Lexia: Spanish from Spain, step by step
 
 A Leitner-box web app (PWA) for learning **Castilian Spanish** from A1 to B1.
 Menus are in Spanish, with an optional small translation underneath. All
 explanations are in the learner's language: **Persian, English, Portuguese
 (Brazil) or Ukrainian**, chosen at first login and changeable in Settings.
 
-Laxia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which stays unchanged.
+Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which stays unchanged.
 
 ## Sections
 
@@ -80,8 +80,17 @@ the same word ids.
 - `js/i18n.js`: interface text in Spanish and the four learner languages
 - `js/ipa.js`, `js/speech.js`: Castilian transcription and `es-ES`-only speech
 - `vocab/a1.json`: words; `tools/`: curation and build scripts with their sources
-- `sw.js`: offline cache. Bump `VERSION` after every change. Only `laxia-*` caches
+- `sw.js`: offline cache. Bump `VERSION` after every change. Only `lexia-*` caches
   are touched, because other apps share the `homaei.github.io` origin.
+
+## License
+
+- **Code** (`index.html`, `css/`, `js/`, `sw.js`, `tools/*.py`): MIT, see `LICENSE`.
+- **Word data** (`vocab/`, `tools/src/`, `tools/data/`): derived from ELELex
+  (CEFRLex project, Université catholique de Louvain), licensed
+  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The MIT
+  license does not apply to it. It may not be used commercially, and adaptations
+  must keep the same license.
 
 ## Install on iPhone
 

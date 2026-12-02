@@ -111,7 +111,7 @@ const T = {
   exportBtn: ['Guardar copia', 'ذخیره پشتیبان', 'Save backup', 'Salvar backup', 'Зберегти копію'],
   importBtn: ['Restaurar copia', 'بازگردانی پشتیبان', 'Restore backup', 'Restaurar backup', 'Відновити копію'],
   importOk: ['', 'پشتیبان بازگردانی شد.', 'Backup restored.', 'Backup restaurado.', 'Копію відновлено.'],
-  importBad: ['', 'این فایل پشتیبان معتبر Laxia نیست.', 'This is not a valid Laxia backup file.', 'Este não é um arquivo de backup válido do Laxia.', 'Це не дійсний файл резервної копії Laxia.'],
+  importBad: ['', 'این فایل پشتیبان معتبر Lexia نیست.', 'This is not a valid Lexia backup file.', 'Este não é um arquivo de backup válido do Lexia.', 'Це не дійсний файл резервної копії Lexia.'],
   importConfirm: ['', 'این پشتیبان ({from}) جای همه پیشرفت فعلی {name} را می‌گیرد. ادامه می‌دهید؟', 'This backup ({from}) will replace all current progress of {name}. Continue?', 'Este backup ({from}) vai substituir todo o progresso atual de {name}. Continuar?', 'Ця копія ({from}) замінить увесь поточний прогрес {name}. Продовжити?'],
   sMethod: ['El método Leitner', 'روش لایتنر', 'The Leitner method', 'O método Leitner', 'Метод Лейтнера'],
   methodText: ['',

@@ -5,9 +5,9 @@ import { makeI18n, L1S, L1_INFO, POS } from './i18n.js';
 
 const APP_VERSION = '0.1.0';
 const KEY = {
-  session: 'laxia:v1:session',
-  profile: u => `laxia:v1:profile:${u}`,
-  lastL1: 'laxia:v1:lastL1',
+  session: 'lexia:v1:session',
+  profile: u => `lexia:v1:profile:${u}`,
+  lastL1: 'lexia:v1:lastL1',
   legacy: u => `leitner:v2:profile:${u}`,     // the original Leitner app on the same site
 };
 const INTERVALS = [0, 1, 2, 4, 8, 16];
@@ -810,10 +810,10 @@ async function checkPersist() {
 async function exportBackup() {
   const d = new Date();
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const name = `laxia-${USERS[user].name}-${stamp}.json`;
-  const blob = new Blob([JSON.stringify({ app: 'laxia', version: 1, user: USERS[user].name, exportedAt: d.toISOString(), profile }, null, 1)], { type: 'application/json' });
+  const name = `lexia-${USERS[user].name}-${stamp}.json`;
+  const blob = new Blob([JSON.stringify({ app: 'lexia', version: 1, user: USERS[user].name, exportedAt: d.toISOString(), profile }, null, 1)], { type: 'application/json' });
   const file = new File([blob], name, { type: 'application/json' });
-  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Laxia' }); return; } }
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Lexia' }); return; } }
   catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -825,7 +825,7 @@ async function importBackup(e) {
   if (!f) return;
   try {
     const data = JSON.parse(await f.text());
-    if (data.app !== 'laxia' || !data.profile || !data.profile.vocab) throw new Error('invalid');
+    if (data.app !== 'lexia' || !data.profile || !data.profile.vocab) throw new Error('invalid');
     if (!confirm(I.t('importConfirm', { from: data.user || '?', name: USERS[user].name }))) return;
     profile = normalizeProfile(data.profile);
     profile.legacyChecked = true;
