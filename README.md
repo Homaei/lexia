@@ -13,7 +13,45 @@ Lexia grew out of the [Leitner](https://github.com/Homaei/leitner) app, which st
 |---|---|---|
 | Vocabulario | **ready**: A1, A2 (1000 words each), B1 (758) | plus a Mixed mode across levels |
 | Expresiones | coming | about 100 collocations and short phrases per level |
-| Tiempos verbales | coming | from the present tense up to B1, with `vosotros`, regular and irregular verbs |
+| Tiempos verbales | **ready**: 15 topics, A1 to B1 | conjugation drills with a short lesson per topic |
+
+## Verb tenses
+
+Fifteen topics in the usual order of Spanish courses in Spain. None is locked.
+
+| Level | Topics |
+|---|---|
+| A1 | present: regular, irregular, stem-changing, reflexive; ir a + infinitive; estar + gerund |
+| A2 | pretérito perfecto, indefinido, imperfecto, affirmative imperative, future |
+| B1 | conditional, pluscuamperfecto, present subjunctive, negative imperative |
+
+Where a tense sits on the A2/B1 boundary (the future, for example), courses differ.
+
+- **Cards:** a card is one verb in one tense. Each review asks a random person
+  (`hablar · nosotros · indefinido`), and you type the form or just reveal it. An
+  answer that is right except for accents is flagged, not silently accepted. The back
+  shows the full table with the asked person highlighted.
+- **Verbs:** 576 verbs from the vocabulary lists. The three present-tense topics split
+  them into regular, irregular and stem-changing verbs; the reflexive topic takes the
+  reflexive verbs. Core verbs come first in every topic (`ser`, `estar`, `tener`,
+  `hacer`...). Verbs used almost only in one person (`gustar`, `llover`, `soler`,
+  `doler`...) are not drilled.
+- **Lessons:** each topic has a short lesson in the learner's language: when to use it,
+  how to form it, model tables, two examples, and a tip comparing it with Persian,
+  English, Portuguese or Ukrainian (for example `he comido` is not `tenho comido`).
+- **Conjugation:** `js/conjugate.js` conjugates by rule, for Spain Spanish with
+  `vosotros` and 2010 RAE spelling (`rio`, `crie`, `hui`). It covers:
+  - stem changes, spelling changes (`busqué`, `cojo`, `sigo`, `conozco`, `venzo`), `-uir` verbs
+  - accented stems (`envío`, `continúo`, `prohíbo`)
+  - irregular preterites, futures and participles, and derived verbs (`obtener`, `proponer`)
+  - reflexive pronouns, including written accents on attached pronouns
+    (`levántate`, `vestíos`, `levantémonos`)
+  - alternative correct answers, which are accepted (`voy a levantarme` /
+    `me voy a levantar`, `prediré` / `predeciré`)
+
+  `node tools/test_conjugate.mjs` checks 185 full paradigms against reference forms.
+- **Not yet:** usage cards (choosing between tenses in a sentence) are not part of
+  this release. The contrasts are explained in the lessons only.
 
 ## Castilian, not Latin American
 
@@ -107,6 +145,7 @@ the same word ids.
 - `js/app.js`: app logic and the Leitner scheduler (5 boxes, 1/2/4/8/16 days)
 - `js/i18n.js`: interface text in Spanish and the four learner languages
 - `js/ipa.js`, `js/speech.js`: Castilian transcription and `es-ES`-only speech
+- `js/conjugate.js`, `js/lessons.js`: conjugation engine, tense topics and lessons; `tools/test_conjugate.mjs`: its tests
 - `vocab/a1.json`, `a2.json`, `b1.json`: words; `tools/`: curation and build scripts with their sources
 - `sw.js`: offline cache. Bump `VERSION` after every change. Only `lexia-*` caches
   are touched, because other apps share the `homaei.github.io` origin.

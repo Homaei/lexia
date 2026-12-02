@@ -2,8 +2,10 @@ import { sha256Hex } from './sha256.js';
 import { ipa } from './ipa.js';
 import * as tts from './speech.js';
 import { makeI18n, L1S, L1_INFO, POS } from './i18n.js';
+import { conjugate, TENSE_PERSONS, classify, DRILL_EXCLUDE } from './conjugate.js';
+import { UNITS, PERSON_HINT, IMP_PERSON_HINT } from './lessons.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 const KEY = {
   session: 'lexia:v1:session',
   profile: u => `lexia:v1:profile:${u}`,
@@ -38,6 +40,20 @@ const clone = o => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)))
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const bare = t => fold(t).replace(/^(el\/la|el|la|los|las)\s+/, '').replace(/[¿?¡!]/g, '');
 const normFa = s => String(s || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/‌/g, ' ').toLowerCase();
+const normAnswer = s => String(s || '').toLowerCase().replace(/[¡!¿?.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+/* Persian text often quotes Spanish: isolate each Latin-script run as LTR so the bidi
+   algorithm does not reorder it (for example "(ayer، el año pasado، en 2020)") */
+const LATIN_RUN = /[-¿¡]?[A-Za-zÀ-ÖØ-öø-ÿ0-9](?:[A-Za-zÀ-ÖØ-öø-ÿ0-9¿¡!?.,;:'’\/+→ -]*[A-Za-zÀ-ÖØ-öø-ÿ0-9!?.])?/g;
+function rich(text) {
+  const t = String(text ?? '');
+  if (L1() !== 'fa' || !/[؀-ۿ]/.test(t)) return esc(t);
+  let out = '', last = 0;
+  for (const m of t.matchAll(LATIN_RUN)) {
+    out += esc(t.slice(last, m.index)) + `<bdi dir="ltr">${esc(m[0])}</bdi>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(t.slice(last));
+}
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
@@ -50,6 +66,7 @@ const ICON = {
   undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>',
   speak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7"/></svg>',
 };
 
 /* ---------------------------------------------------------------- state */
@@ -62,9 +79,11 @@ const I = makeI18n(L1);
 function label(key, vars) {
   const es = I.es(key, vars), l = L1();
   const hint = l ? I.t(key, vars) : '';
-  return `<span class="es" dir="ltr">${esc(es)}</span>${hint && hint !== es ? `<span class="hint" lang="${l}">${esc(hint)}</span>` : ''}`;
+  return `<span class="es" dir="ltr">${esc(es)}</span>${hint && hint !== es ? `<span class="hint" lang="${l}">${rich(hint)}</span>` : ''}`;
 }
-const l1text = (key, vars) => `<span class="l1" lang="${L1() || 'en'}">${esc(I.t(key, vars))}</span>`;
+/* the same for text that is not in the i18n table (unit names) */
+const label2 = (es, hint) => `<span class="es" dir="ltr">${esc(es)}</span>${hint && L1() ? `<span class="hint" lang="${L1()}">${rich(hint)}</span>` : ''}`;
+const l1text = (key, vars) => `<span class="l1" lang="${L1() || 'en'}">${rich(I.t(key, vars))}</span>`;
 
 function applyLanguage() {
   const l = L1();
@@ -76,21 +95,22 @@ function applyLanguage() {
 }
 
 /* ---------------------------------------------------------------- profile */
+const freshSection = settings => ({ prog: {}, days: {}, newLog: {}, bonus: {}, settings });
 function freshProfile() {
   return {
     v: 1, l1: null, hints: true, showIpa: true, legacyChecked: false, hintDismissed: false, savedAt: null,
-    vocab: { prog: {}, days: {}, newLog: {}, bonus: {}, settings: { direction: 'fwd', newPerDay: 10, autoSpeak: false, voice: null } },
+    vocab: freshSection({ direction: 'fwd', newPerDay: 10, autoSpeak: false, voice: null }),
+    tenses: freshSection({ newPerDay: 8, answerMode: 'type', autoSpeak: false }),
   };
+}
+function normalizeSection(cur, fresh) {
+  const v = cur || {};
+  return { ...fresh, ...v, prog: v.prog || {}, days: v.days || {}, newLog: v.newLog || {}, bonus: v.bonus || {}, settings: { ...fresh.settings, ...(v.settings || {}) } };
 }
 function normalizeProfile(p) {
   const f = freshProfile();
   if (!p || typeof p !== 'object') return f;
-  const v = p.vocab || {};
-  return {
-    ...f, ...p,
-    l1: L1S.includes(p.l1) ? p.l1 : null,
-    vocab: { ...f.vocab, ...v, prog: v.prog || {}, days: v.days || {}, newLog: v.newLog || {}, bonus: v.bonus || {}, settings: { ...f.vocab.settings, ...(v.settings || {}) } },
-  };
+  return { ...f, ...p, l1: L1S.includes(p.l1) ? p.l1 : null, vocab: normalizeSection(p.vocab, f.vocab), tenses: normalizeSection(p.tenses, f.tenses) };
 }
 function loadProfile(u) {
   try { const raw = store.get(KEY.profile(u)); if (raw) return normalizeProfile(JSON.parse(raw)); } catch (e) { console.error(e); }
@@ -127,6 +147,7 @@ function importLegacy() {
 
 /* ---------------------------------------------------------------- vocabulary data */
 const WORDS = new Map();          // id -> word
+const VERB_WORD = new Map();      // infinitive as shown (levantarse) -> word
 const LEVEL_IDS = {};             // level -> ids in learning order
 const loading = {};
 function loadLevel(lv) {
@@ -141,10 +162,13 @@ function loadLevel(lv) {
       j.words.forEach((row, i) => {
         const [id, es, pos, fa, en, pt, uk, notes] = row;
         if (WORDS.has(id)) return;
-        WORDS.set(id, { id, es, pos, fa, en, pt, uk, notes: notes || null, lv, order: i });
+        const w = { id, es, pos, fa, en, pt, uk, notes: notes || null, lv, order: i };
+        WORDS.set(id, w);
+        if (pos === 'v') VERB_WORD.set(es, w);
         ids.push(id);
       });
       LEVEL_IDS[lv] = ids;
+      UNIT_IDS.clear();
       return true;
     })
     .catch(err => { console.error(err); delete loading[lv]; toast(I.t('loadFailed')); return false; });
@@ -152,8 +176,9 @@ function loadLevel(lv) {
 }
 const loadAll = () => Promise.all(LEVELS.filter(l => l.ready).map(l => loadLevel(l.id)));
 const readyLevels = () => LEVELS.filter(l => l.ready && LEVEL_IDS[l.id]).map(l => l.id);
+const allLoaded = () => LEVELS.filter(l => l.ready).every(l => LEVEL_IDS[l.id]);
 
-/* ids of a deck in the order new cards are introduced; Mixed interleaves the levels */
+/* ids of a vocabulary deck in the order new cards are introduced; Mixed interleaves the levels */
 function deckIds(key) {
   if (key !== 'MIX') return LEVEL_IDS[key] || [];
   const lists = readyLevels().map(lv => LEVEL_IDS[lv]);
@@ -161,52 +186,83 @@ function deckIds(key) {
   for (let i = 0; i < max; i++) for (const l of lists) if (i < l.length) out.push(l[i]);
   return out;
 }
-const gloss = w => w[L1() || 'en'];
+const gloss = w => (w ? w[L1() || 'en'] : '');
 const noteOf = w => (w.notes && w.notes[L1() || 'en']) || '';
 const posName = w => (POS[w.pos] && POS[w.pos][L1() || 'en']) || '';
 
-/* ---------------------------------------------------------------- scheduling */
+/* ---------------------------------------------------------------- verb-tense units */
+const UNIT = id => UNITS.find(u => u.id === id);
+const UNIT_IDS = new Map();       // unit id -> card ids ("presReg|hablar")
+const cardId = (u, verb) => `${u}|${verb}`;
+const parseCard = id => { const [u, verb] = id.split('|'); return { unit: UNIT(u), verb }; };
+function drillVerbs() {
+  const out = [];
+  for (const lv of readyLevels()) for (const id of LEVEL_IDS[lv]) {
+    const w = WORDS.get(id);
+    if (w.pos === 'v' && !DRILL_EXCLUDE.has(w.es.replace(/se$/, '')) && !DRILL_EXCLUDE.has(w.es)) out.push(w.es);
+  }
+  return out;
+}
+function unitIds(uid) {
+  if (uid === 'ALL') return UNITS.flatMap(u => unitIds(u.id));
+  if (UNIT_IDS.has(uid)) return UNIT_IDS.get(uid);
+  const u = UNIT(uid);
+  if (!u || !allLoaded()) return [];
+  let verbs = drillVerbs();
+  if (u.select !== 'all') verbs = verbs.filter(v => classify(v) === u.select);
+  const first = u.priority.split(' ').filter(v => verbs.includes(v));
+  const rest = verbs.filter(v => !first.includes(v));
+  const ids = [...first, ...rest].map(v => cardId(u.id, v));
+  UNIT_IDS.set(uid, ids);
+  return ids;
+}
+
+/* ---------------------------------------------------------------- scheduling (per section) */
+let section = 'vocab';            // 'vocab' | 'tenses'
+const SEC = (s = section) => profile[s];
 const V = () => profile.vocab;
-const boxOf = id => (V().prog[id] ? V().prog[id].b : 0);
-function allowanceToday() {
-  const t = today(), v = V();
+const idsFor = (key, s = section) => (s === 'vocab' ? deckIds(key) : unitIds(key));
+const boxOf = (id, s = section) => (SEC(s).prog[id] ? SEC(s).prog[id].b : 0);
+function allowanceToday(s = section) {
+  const t = today(), v = SEC(s);
   return Math.max(0, v.settings.newPerDay + (v.bonus[t] || 0) - (v.newLog[t] || 0));
 }
-function summarize(key) {
-  const ids = deckIds(key), t = today(), counts = Array(7).fill(0);
+function summarize(key, s = section) {
+  const ids = idsFor(key, s), t = today(), counts = Array(7).fill(0), prog = SEC(s).prog;
   let due = 0;
   for (const id of ids) {
-    const p = V().prog[id];
+    const p = prog[id];
     const b = p ? p.b : 0;
     counts[b]++;
     if (b >= 1 && b <= 5 && p.d <= t) due++;
   }
-  const fresh = Math.min(allowanceToday(), counts[0]);
+  const fresh = Math.min(allowanceToday(s), counts[0]);
   return { total: ids.length, counts, due, fresh, today: due + fresh };
 }
-function dueIds(key) {
-  const t = today(), byBox = {};
-  for (const id of deckIds(key)) {
-    const p = V().prog[id];
+function dueIds(key, s = section) {
+  const t = today(), byBox = {}, prog = SEC(s).prog;
+  for (const id of idsFor(key, s)) {
+    const p = prog[id];
     if (p && p.b >= 1 && p.b <= 5 && p.d <= t) (byBox[p.b] = byBox[p.b] || []).push(id);
   }
   return [1, 2, 3, 4, 5].flatMap(b => shuffle(byBox[b] || []));
 }
-const newPool = key => deckIds(key).filter(id => !V().prog[id]);
-function nextDueInfo(key) {
+const newPool = (key, s = section) => idsFor(key, s).filter(id => !SEC(s).prog[id]);
+function nextDueInfo(key, s = section) {
   const t = today(); let min = Infinity, count = 0;
-  for (const id of deckIds(key)) {
-    const p = V().prog[id];
+  const prog = SEC(s).prog;
+  for (const id of idsFor(key, s)) {
+    const p = prog[id];
     if (p && p.b >= 1 && p.b <= 5 && p.d > t) { if (p.d < min) { min = p.d; count = 1; } else if (p.d === min) count++; }
   }
   return min === Infinity ? null : { inDays: min - t, count };
 }
-function streak() {
-  const days = V().days;
-  let day = today(), s = 0;
+function streak(s = section) {
+  const days = SEC(s).days;
+  let day = today(), n = 0;
   if (!(days[day] && days[day].r)) day--;
-  while (days[day] && days[day].r > 0) { s++; day--; }
-  return s;
+  while (days[day] && days[day].r > 0) { n++; day--; }
+  return n;
 }
 
 /* ---------------------------------------------------------------- speech */
@@ -275,6 +331,7 @@ function render() {
   else if (screen === 'l1') renderL1();
   else if (screen === 'home') renderHome();
   else if (screen === 'levels') renderLevels();
+  else if (screen === 'units') renderUnits();
   else if (screen === 'deck') { if (view === 'today') renderToday(); else renderCards(); }
   else if (screen === 'settings') renderSettings();
 }
@@ -357,6 +414,18 @@ function miniBars(counts) {
   const max = Math.max(5, ...counts.slice(1, 6));
   return [1, 2, 3, 4, 5].map(b => `<i style="background:${BOX_COLORS[b]};height:${counts[b] ? Math.max(8, Math.round(counts[b] / max * 100)) : 4}%"></i>`).join('');
 }
+function sectionCard(sec, nameKey, key, totalLabel) {
+  const ready = allLoaded() || (sec === 'vocab' && readyLevels().length);
+  const sm = ready ? summarize(key, sec) : null;
+  return `<button type="button" class="sec-card" data-sec="${sec}">
+      <div class="head">
+        <span class="name">${label(nameKey)}</span>
+        <span class="due ${sm && !sm.today ? 'zero' : ''}"><b>${sm ? sm.today : '…'}</b><span>${esc(I.es('forToday'))}</span></span>
+      </div>
+      ${sm ? `<div class="mini" aria-hidden="true">${miniBars(sm.counts)}</div>
+      <div class="foot"><span dir="ltr">${esc(totalLabel(sm))}</span><span dir="ltr">${esc(I.es('mastered'))}: <b>${sm.counts[MASTERED]}</b></span></div>` : ''}
+    </button>`;
+}
 function renderHome() {
   $('#h-home').textContent = `Hola, ${USERS[user].name}`;
   $('#home-sub').innerHTML = label('homeSub');
@@ -366,31 +435,26 @@ function renderHome() {
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
   $('#install-hint').classList.toggle('hidden', !ios || standalone || profile.hintDismissed);
   $('#install-text').innerHTML = l1text('installHint');
-  const ready = readyLevels().length > 0;
-  const sm = ready ? summarize('MIX') : null;
-  const vocabCard = `<button type="button" class="sec-card" data-sec="vocab">
-      <div class="head">
-        <span class="name">${label('secVocab')}</span>
-        <span class="due ${sm && !sm.today ? 'zero' : ''}"><b>${sm ? sm.today : '…'}</b><span>${esc(I.es('forToday'))}</span></span>
-      </div>
-      ${sm ? `<div class="mini" aria-hidden="true">${miniBars(sm.counts)}</div>
-      <div class="foot"><span dir="ltr">${esc(I.es('wordCount', { n: sm.total }))}</span><span dir="ltr">${esc(I.es('mastered'))}: <b>${sm.counts[MASTERED]}</b></span></div>` : ''}
-    </button>`;
   const soonCard = k => `<button type="button" class="sec-card soon" data-sec="${k}">
       <div class="head"><span class="name">${label(k)}</span><span class="pill">${label('soon')}</span></div>
       <p class="soon-line">${l1text('soonMsg')}</p>
     </button>`;
-  $('#sections').innerHTML = vocabCard + soonCard('secPhrases') + soonCard('secTenses');
+  $('#sections').innerHTML =
+    sectionCard('vocab', 'secVocab', 'MIX', sm => I.es('wordCount', { n: sm.total })) +
+    sectionCard('tenses', 'secTenses', 'ALL', sm => `${UNITS.length} temas · ${sm.total} tarjetas`) +
+    soonCard('secPhrases');
   $('#sections').querySelectorAll('.sec-card').forEach(b => b.onclick = () => {
-    if (b.dataset.sec === 'vocab') showScreen('levels');
+    if (b.dataset.sec === 'vocab') { section = 'vocab'; showScreen('levels'); }
+    else if (b.dataset.sec === 'tenses') { section = 'tenses'; showScreen('units'); }
     else toast(I.t('soonMsg'));
   });
 }
 $('#home-settings').addEventListener('click', () => openSettings('home'));
 $('#hint-close').addEventListener('click', () => { profile.hintDismissed = true; save(); render(); });
 
-/* ---------------------------------------------------------------- levels */
+/* ---------------------------------------------------------------- vocabulary levels */
 function renderLevels() {
+  section = 'vocab';
   $('#levels-back').innerHTML = ICON.back + label('home');
   $('#h-levels').innerHTML = label('secVocab');
   $('#levels-sub').innerHTML = label('pickLevel');
@@ -401,41 +465,72 @@ function renderLevels() {
         <span class="info"><b>${label('lv' + L.id)}</b></span>
         <span class="pill">${label('soon')}</span></button>`;
     }
-    return levelRow(L.id, 'lv' + L.id, L.id, '');
+    return levelRow(L.id, label('lv' + L.id), L.id, '', '', I.es('wordCount', { n: summarize(L.id).total }));
   });
-  if (readyLevels().length) rows.push(levelRow('MIX', 'lvMIX', '∞', 'mix', `<small>${label('lvMIXsub')}</small>`));
+  if (readyLevels().length) rows.push(levelRow('MIX', label('lvMIX'), '∞', 'mix', `<small>${label('lvMIXsub')}</small>`, I.es('wordCount', { n: summarize('MIX').total })));
   $('#level-list').innerHTML = rows.join('');
   $('#level-list').querySelectorAll('.lvl').forEach(b => b.onclick = () => {
     if (b.classList.contains('soon')) { toast(I.t('soonMsg')); return; }
-    openDeck(b.dataset.lv);
+    openDeck('vocab', b.dataset.lv);
   });
   $('#sources').innerHTML = l1text('sources');
 }
-function levelRow(key, nameKey, code, cls, extra = '') {
+function levelRow(key, nameHTML, code, cls, extra, countText) {
   const sm = summarize(key), started = sm.total - sm.counts[0];
   const pS = sm.total ? Math.round(started / sm.total * 100) : 0, pM = sm.total ? Math.round(sm.counts[MASTERED] / sm.total * 100) : 0;
-  return `<button type="button" class="lvl ${cls}" data-lv="${key}">
-    <span class="code">${code}</span>
-    <span class="info"><b>${label(nameKey)}</b>${extra}
+  return `<button type="button" class="lvl ${cls}" data-lv="${esc(key)}">
+    <span class="code">${esc(code)}</span>
+    <span class="info"><b>${nameHTML}</b>${extra}
       <span class="bar" aria-hidden="true"><i class="s" style="width:${pS}%"></i><i class="m" style="width:${pM}%"></i></span>
-      <small><span dir="ltr">${esc(I.es('wordCount', { n: sm.total }))} · ${esc(I.es('mastered'))}: ${sm.counts[MASTERED]}</span></small></span>
+      <small><span dir="ltr">${esc(countText)} · ${esc(I.es('mastered'))}: ${sm.counts[MASTERED]}</span></small></span>
     <span class="due ${sm.today ? '' : 'zero'}"><b>${sm.today}</b><small>${esc(I.es('forToday'))}</small></span>
   </button>`;
 }
 $('#levels-back').addEventListener('click', () => showScreen('home'));
 
+/* ---------------------------------------------------------------- verb-tense units */
+function renderUnits() {
+  section = 'tenses';
+  $('#units-back').innerHTML = ICON.back + label('home');
+  $('#h-units').innerHTML = label('secTenses');
+  $('#units-sub').innerHTML = label('pickUnit');
+  if (!allLoaded()) { $('#unit-list').innerHTML = '<div class="empty">…</div>'; return; }
+  const l = L1() || 'en';
+  let html = '', lv = null;
+  for (const u of UNITS) {
+    if (u.lv !== lv) { lv = u.lv; html += `<h2 class="lv-head" dir="ltr">${lv}</h2>`; }
+    html += levelRow(u.id, label2(u.name.es, u.name[l]), u.code, 'unit', '', I.es('verbCount', { n: unitIds(u.id).length, verbs: unitIds(u.id).length }));
+  }
+  $('#unit-list').innerHTML = html;
+  $('#unit-list').querySelectorAll('.lvl').forEach(b => b.onclick = () => openDeck('tenses', b.dataset.lv));
+  $('#units-note').innerHTML = l1text('conjNote');
+}
+$('#units-back').addEventListener('click', () => showScreen('home'));
+
 /* ---------------------------------------------------------------- deck: today */
-function openDeck(key) { deckKey = key; view = 'today'; showScreen('deck'); showView('today'); }
-document.querySelectorAll('[data-back-levels]').forEach(b => b.addEventListener('click', () => { deckKey = null; showScreen('levels'); }));
-const deckTitle = () => `${I.es('secVocab')} · ${deckKey === 'MIX' ? I.es('lvMIX') : deckKey}`;
+function openDeck(sec, key) { section = sec; deckKey = key; view = 'today'; showScreen('deck'); showView('today'); }
+document.querySelectorAll('[data-back-levels]').forEach(b => b.addEventListener('click', () => {
+  deckKey = null; showScreen(section === 'tenses' ? 'units' : 'levels');
+}));
+function deckTitle() {
+  if (section === 'tenses') return UNIT(deckKey).name.es;
+  return `${I.es('secVocab')} · ${deckKey === 'MIX' ? I.es('lvMIX') : deckKey}`;
+}
+function deckSub() {
+  if (section === 'tenses') { const u = UNIT(deckKey); return `${u.name[L1() || 'en'] ? `<span class="l1" lang="${L1()}">${rich(u.name[L1() || 'en'])}</span> · ` : ''}<span dir="ltr">${u.lv}</span>`; }
+  return deckKey === 'MIX' ? label('lvMIXsub') : label('lv' + deckKey);
+}
 const INTERVAL_ES = ['', 'cada día', '2 días', '4 días', '8 días', '16 días'];
 
 function renderToday() {
-  if (!deckKey) { showScreen('levels'); return; }
-  document.querySelectorAll('[data-back-levels]').forEach(b => { b.innerHTML = ICON.back + label('levels'); });
+  if (!deckKey) { showScreen(section === 'tenses' ? 'units' : 'levels'); return; }
+  document.querySelectorAll('[data-back-levels]').forEach(b => { b.innerHTML = ICON.back + label(section === 'tenses' ? 'secTenses' : 'levels'); });
   $('#h-today').innerHTML = `<span dir="ltr">${esc(deckTitle())}</span>`;
-  $('#today-sub').innerHTML = deckKey === 'MIX' ? label('lvMIXsub') : label('lv' + deckKey);
+  $('#today-sub').innerHTML = deckSub();
   $('#today-date').textContent = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+  const lessonBtn = $('#lesson-btn');
+  lessonBtn.classList.toggle('hidden', section !== 'tenses');
+  lessonBtn.innerHTML = `${ICON.book}<span>${label('lesson')}</span>`;
   const sm = summarize(deckKey);
   $('#due-count').textContent = sm.today;
   $('#due-label').innerHTML = label('cardsToday');
@@ -472,7 +567,7 @@ function renderToday() {
   $('#lbl-mastered').textContent = I.es('mastered');
   $('#new-total').textContent = c[0];
   $('#mastered-total').textContent = c[MASTERED];
-  const d = V().days[today()] || { r: 0, ok: 0 };
+  const d = SEC().days[today()] || { r: 0, ok: 0 };
   $('#st-today').textContent = d.r;
   $('#st-acc').textContent = d.r ? Math.round(d.ok / d.r * 100) + '%' : '–';
   $('#st-streak').textContent = streak();
@@ -482,16 +577,41 @@ function renderToday() {
 }
 $('#start-btn').addEventListener('click', () => startSession(0));
 $('#more-new-btn').addEventListener('click', () => startSession(Math.min(10, newPool(deckKey).length)));
+$('#lesson-btn').addEventListener('click', () => openLesson(deckKey));
+
+/* a conjugation table; highlight = person index */
+function paradigmHTML(verb, tense, highlight = -1) {
+  const cells = conjugate(verb, tense), persons = TENSE_PERSONS(tense);
+  return `<table class="paradigm" dir="ltr">${cells.map((c, p) => `<tr class="${p === highlight ? 'hl' : ''}"><th>${esc(persons[p])}</th><td>${esc(c[0])}${c.length > 1 ? `<small> / ${esc(c.slice(1).join(' / '))}</small>` : ''}</td></tr>`).join('')}</table>`;
+}
+function openLesson(uid) {
+  const u = UNIT(uid), l = L1() || 'en', L = u.lesson[l] || u.lesson.en;
+  const list = arr => `<ul lang="${l}">${arr.map(x => `<li>${rich(x)}</li>`).join('')}</ul>`;
+  const sheet = openSheet(`
+    <div class="lesson">
+      <h2><span dir="ltr">${esc(u.name.es)}</span><small lang="${l}">${rich(u.name[l])}</small></h2>
+      <h3>${label('lUse')}</h3>${list(L.use)}
+      <h3>${label('lForm')}</h3>${list(L.form)}
+      <h3>${label('lModels')}</h3>
+      <div class="models">${u.models.map(v => `<div class="model"><b class="lat" dir="ltr">${esc(v)}</b>${paradigmHTML(v, u.tense)}</div>`).join('')}</div>
+      <h3>${label('lExamples')}</h3>
+      ${u.examples.map(([es, tr]) => `<div class="ex"><button type="button" class="speak-inline" data-say="${esc(es)}" aria-label="${esc(I.es('listen'))}">${ICON.speak}</button><div><div class="lat" dir="ltr">${esc(es)}</div><div class="ex-tr" lang="${l}">${rich(tr[l] || tr.en)}</div></div></div>`).join('')}
+      <h3>${label('lTip')}</h3><p class="tip" lang="${l}">${rich(L.tip)}</p>
+      <button type="button" class="btn btn-ghost" id="lesson-close" style="width:100%">${label('close')}</button>
+    </div>`);
+  sheet.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+  sheet.querySelector('#lesson-close').onclick = closeSheet;
+}
 
 /* ---------------------------------------------------------------- review session */
 let S = null;
 function startSession(extraNew) {
-  const v = V(), t = today();
+  const v = SEC(), t = today();
   if (extraNew) { v.bonus[t] = (v.bonus[t] || 0) + extraNew; save(); }
   const fresh = newPool(deckKey).slice(0, allowanceToday());
   const queue = dueIds(deckKey).concat(fresh);
   if (!queue.length) { toast(I.t('noCards')); return; }
-  S = { queue, i: 0, correct: 0, wrong: 0, firstSeen: new Set(), retry: new Set(), undo: [], dirs: [], flipped: false, spokeFor: null };
+  S = { queue, i: 0, correct: 0, wrong: 0, firstSeen: new Set(), retry: new Set(), undo: [], dirs: [], persons: [], flipped: false, spokeFor: null, typed: null };
   $('#review').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   renderReview();
@@ -509,67 +629,151 @@ function directionFor(i) {
   S.dirs[i] = d === 'mixed' ? (Math.random() < 0.5 ? 'fwd' : 'rev') : d;
   return S.dirs[i];
 }
-function renderReview() {
-  const root = $('#review-inner');
-  if (!S) return;
-  const l = L1() || 'en';
-  if (S.i >= S.queue.length) {
-    const total = S.correct + S.wrong, pct = total ? Math.round(S.correct / total * 100) : 0, nx = nextDueInfo(deckKey);
-    let msg = total ? I.t('accuracy', { p: pct }) : '';
-    if (nx) msg += ' ' + (nx.inDays === 1 ? I.t('nextTomorrow', { n: nx.count, cards: nx.count }) : I.t('nextIn', { d: nx.inDays, n: nx.count, days: nx.inDays, cards: nx.count }));
-    root.innerHTML = `
-      <div class="rv-head"><button class="icon-btn" id="rv-close" aria-label="${esc(I.es('close'))}">${ICON.close}</button></div>
-      <div class="done">
-        <h2>${label('sessionDone')}</h2>
-        <p lang="${l}">${esc(msg)}</p>
-        <div class="score"><div><b style="color:var(--good)">${S.correct}</b>${label('knew')}</div><div><b style="color:var(--bad)">${S.wrong}</b>${label('didntKnow')}</div></div>
-        <button class="btn btn-primary" id="rv-finish">${label('back')}</button>
-      </div>`;
-    $('#rv-close').onclick = endSession; $('#rv-finish').onclick = endSession; $('#rv-finish').focus();
-    return;
-  }
-  const id = S.queue[S.i], w = WORDS.get(id);
-  if (!w) { S.i++; renderReview(); return; }
-  const b = boxOf(id);
-  const fwd = directionFor(S.i) === 'fwd';
-  const boxTag = b === 0 ? I.es('newCard') : b === MASTERED ? I.es('learnedTag') : I.es('box', { n: b });
-  const bx = b >= 1 && b <= 5 ? BOX_COLORS[b] : 'var(--accent)';
-  const pron = profile.showIpa ? `<div class="face-ipa ipa">${esc(ipa(w.es))}</div>` : '';
-  const termHTML = `<div class="word lat" lang="es">${esc(w.es)}</div>${pron}`;
-  const glossHTML = `<div class="gloss" lang="${l}" dir="auto">${esc(gloss(w))}</div><div class="pos" lang="${l}">${esc(posName(w))}</div>`;
-  const note = noteOf(w) ? `<div class="fnote" lang="${l}" dir="auto">${esc(noteOf(w))}</div>` : '';
-  const speakBtn = `<button class="speak" type="button" data-speak aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>`;
-  const front = fwd ? `${speakBtn}${termHTML}` : glossHTML;
-  const back = fwd ? `${glossHTML}${note}<div class="small lat" lang="es">${esc(w.es)}</div>`
-    : `${speakBtn}${termHTML}<div class="small" lang="${l}" dir="auto">${esc(gloss(w))}</div>${note}`;
+function personFor(i, tense) {
+  if (S.persons[i] == null) S.persons[i] = Math.floor(Math.random() * TENSE_PERSONS(tense).length);
+  return S.persons[i];
+}
+function sessionDoneHTML() {
+  const total = S.correct + S.wrong, pct = total ? Math.round(S.correct / total * 100) : 0, nx = nextDueInfo(deckKey);
+  let msg = total ? I.t('accuracy', { p: pct }) : '';
+  if (nx) msg += ' ' + (nx.inDays === 1 ? I.t('nextTomorrow', { n: nx.count, cards: nx.count }) : I.t('nextIn', { d: nx.inDays, n: nx.count, days: nx.inDays, cards: nx.count }));
+  return `
+    <div class="rv-head"><button class="icon-btn" id="rv-close" aria-label="${esc(I.es('close'))}">${ICON.close}</button></div>
+    <div class="done">
+      <h2>${label('sessionDone')}</h2>
+      <p lang="${L1() || 'en'}">${esc(msg)}</p>
+      <div class="score"><div><b style="color:var(--good)">${S.correct}</b>${label('knew')}</div><div><b style="color:var(--bad)">${S.wrong}</b>${label('didntKnow')}</div></div>
+      <button class="btn btn-primary" id="rv-finish">${label('back')}</button>
+    </div>`;
+}
+function reviewShell(id, boxTag, bx, metaRight, front, back) {
   const pct = Math.round((S.i / S.queue.length) * 100);
-  root.innerHTML = `
+  return `
     <div class="rv-head">
       <button class="icon-btn" id="rv-close" aria-label="${esc(I.es('close'))}">${ICON.close}</button>
       <div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>
       <button class="icon-btn" id="rv-undo" aria-label="${esc(I.es('undo'))}" ${S.undo.length ? '' : 'disabled'}>${ICON.undo}</button>
     </div>
-    <div class="rv-meta"><span dir="ltr">${S.i + 1} / ${S.queue.length}</span><span>${esc(w.lv)}</span></div>
+    <div class="rv-meta"><span dir="ltr">${S.i + 1} / ${S.queue.length}</span><span dir="ltr">${esc(metaRight)}</span></div>
     <div class="card-wrap">
       <div class="flash ${S.flipped ? 'flipped' : ''}" id="flash" style="--bx:${bx}">
         <div class="face front" tabindex="0" role="button" aria-hidden="${S.flipped}">
           <span class="box-tag">${esc(boxTag)}</span>${front}
-          <div class="tap">${esc(I.t('tapToFlip'))}</div>
         </div>
         <div class="face back" aria-hidden="${!S.flipped}"><span class="box-tag">${esc(boxTag)}</span>${back}</div>
       </div>
     </div>
     <div id="rv-actions"></div>`;
-  const actions = $('#rv-actions');
-  if (!S.flipped) { actions.innerHTML = `<button class="btn btn-primary reveal" id="rv-reveal">${label('showAnswer')}</button>`; $('#rv-reveal').onclick = flip; }
-  else { actions.innerHTML = answersHTML(); wireAnswers(); }
-  const ff = root.querySelector('.face.front');
-  ff.addEventListener('click', e => { if (!e.target.closest('[data-speak]')) flip(); });
-  ff.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
-  root.querySelectorAll('[data-speak]').forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); say(w.es); }));
+}
+function renderReview() {
+  const root = $('#review-inner');
+  if (!S) return;
+  if (S.i >= S.queue.length) {
+    root.innerHTML = sessionDoneHTML();
+    $('#rv-close').onclick = endSession; $('#rv-finish').onclick = endSession; $('#rv-finish').focus();
+    return;
+  }
+  const id = S.queue[S.i], b = boxOf(id);
+  const boxTag = b === 0 ? I.es('newCard') : b === MASTERED ? I.es('learnedTag') : I.es('box', { n: b });
+  const bx = b >= 1 && b <= 5 ? BOX_COLORS[b] : 'var(--accent)';
+  if (section === 'tenses') renderTenseCard(root, id, boxTag, bx);
+  else renderWordCard(root, id, boxTag, bx);
   $('#rv-close').onclick = () => { if (S.i > 0) toast(I.t('progressSaved')); endSession(); };
   $('#rv-undo').onclick = undo;
+}
+
+function renderWordCard(root, id, boxTag, bx) {
+  const l = L1() || 'en';
+  const w = WORDS.get(id);
+  if (!w) { S.i++; renderReview(); return; }
+  const fwd = directionFor(S.i) === 'fwd';
+  const pron = profile.showIpa ? `<div class="face-ipa ipa">${esc(ipa(w.es))}</div>` : '';
+  const termHTML = `<div class="word lat" lang="es">${esc(w.es)}</div>${pron}`;
+  const glossHTML = `<div class="gloss" lang="${l}" dir="auto">${rich(gloss(w))}</div><div class="pos" lang="${l}">${esc(posName(w))}</div>`;
+  const note = noteOf(w) ? `<div class="fnote" lang="${l}" dir="auto">${rich(noteOf(w))}</div>` : '';
+  const speakBtn = `<button class="speak" type="button" data-speak aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>`;
+  const front = (fwd ? `${speakBtn}${termHTML}` : glossHTML) + `<div class="tap">${esc(I.t('tapToFlip'))}</div>`;
+  const back = fwd ? `${glossHTML}${note}<div class="small lat" lang="es">${esc(w.es)}</div>`
+    : `${speakBtn}${termHTML}<div class="small" lang="${l}" dir="auto">${rich(gloss(w))}</div>${note}`;
+  root.innerHTML = reviewShell(id, boxTag, bx, w.lv, front, back);
+  wireCard(() => say(w.es));
   if (V().settings.autoSpeak && fwd && !S.flipped && S.spokeFor !== id) { S.spokeFor = id; say(w.es); }
+}
+
+/* a pronoun for reading a form aloud ("él" for the third person) */
+const SPOKEN_PRONOUN = ['yo', 'tú', 'él', 'nosotros', 'vosotros', 'ellos'];
+function spokenForm(tense, p, form) {
+  return tense === 'impA' || tense === 'impN' ? form : `${SPOKEN_PRONOUN[p]} ${form}`;
+}
+function renderTenseCard(root, id, boxTag, bx) {
+  const l = L1() || 'en';
+  const { unit: u, verb } = parseCard(id);
+  if (!u) { S.i++; renderReview(); return; }
+  const p = personFor(S.i, u.tense);
+  const cells = conjugate(verb, u.tense);
+  const answer = cells[p];
+  const persons = TENSE_PERSONS(u.tense);
+  const hints = (u.tense === 'impA' || u.tense === 'impN' ? IMP_PERSON_HINT : PERSON_HINT)[l] || [];
+  const w = VERB_WORD.get(verb);
+  const typeMode = SEC().settings.answerMode === 'type';
+  const front = `
+    <div class="tense-chip" dir="ltr">${esc(u.name.es)}</div>
+    <div class="word lat" lang="es">${esc(verb)}</div>
+    ${w ? `<div class="small" lang="${l}" dir="auto">${rich(gloss(w))}</div>` : ''}
+    <div class="person"><b dir="ltr">${esc(persons[p])}</b>${hints[p] ? `<span lang="${l}">${rich(hints[p])}</span>` : ''}</div>
+    ${typeMode ? '' : `<div class="tap">${esc(I.t('tapToFlip'))}</div>`}`;
+  let result = '';
+  if (S.typed) {
+    const t = S.typed;
+    result = t.res === 'ok' ? `<div class="res ok">${label('resOk')}</div>`
+      : t.res === 'accent' ? `<div class="res warn" lang="${l}">${esc(I.t('resAccent'))} <s dir="ltr">${esc(t.val)}</s></div>`
+        : `<div class="res bad" lang="${l}">${esc(I.t('resWrong', { x: '' }))}<s dir="ltr">${esc(t.val || '—')}</s></div>`;
+  }
+  const back = `
+    <div class="tense-chip" dir="ltr">${esc(u.name.es)}</div>
+    <div class="answer lat" lang="es">${esc(answer[0])}</div>
+    ${answer.length > 1 ? `<div class="small" dir="ltr">${esc(I.es('alsoOk', { x: answer.slice(1).join(' / ') }))}</div>` : ''}
+    ${result}
+    <button class="speak" type="button" data-speak aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>
+    ${paradigmHTML(verb, u.tense, p)}`;
+  root.innerHTML = reviewShell(id, boxTag, bx, u.lv, front, back);
+  const speakText = spokenForm(u.tense, p, answer[0]);
+  wireCard(() => say(speakText), typeMode);
+  if (typeMode && !S.flipped) {
+    $('#rv-actions').innerHTML = `
+      <div class="col-input"><input id="conj-ans" class="lat" lang="es" dir="ltr" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(I.t('typePh'))}" aria-label="${esc(I.t('typePh'))}">
+      <button type="button" class="btn btn-primary" id="conj-check">${label('check')}</button></div>
+      <button type="button" class="btn btn-ghost btn-small reveal" id="rv-reveal" style="width:100%">${label('showAnswer')}</button>`;
+    const input = $('#conj-ans');
+    const check = () => {
+      const val = input.value.trim();
+      const got = normAnswer(val), forms = answer.map(normAnswer);
+      const res = forms.includes(got) ? 'ok' : forms.map(fold).includes(fold(got)) && got ? 'accent' : 'wrong';
+      S.typed = { val, res };
+      flip();
+    };
+    $('#conj-check').onclick = check;
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(); } });
+    $('#rv-reveal').onclick = () => { S.typed = null; flip(); };
+    setTimeout(() => input.focus({ preventScroll: true }), 50);
+  }
+  if (SEC().settings.autoSpeak && S.flipped && S.spokeFor !== id) { S.spokeFor = id; say(speakText); }
+}
+
+function wireCard(speakFn, typeMode = false) {
+  const root = $('#review-inner');
+  if (!typeMode || S.flipped) {
+    const actions = $('#rv-actions');
+    if (!S.flipped) { actions.innerHTML = `<button class="btn btn-primary reveal" id="rv-reveal">${label('showAnswer')}</button>`; $('#rv-reveal').onclick = flip; }
+    else { actions.innerHTML = answersHTML(); wireAnswers(); }
+  }
+  const ff = root.querySelector('.face.front');
+  if (!typeMode) {
+    ff.addEventListener('click', e => { if (!e.target.closest('[data-speak]')) flip(); });
+    ff.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+  }
+  root.querySelectorAll('[data-speak]').forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); speakFn(); }));
+  root._speak = speakFn;
 }
 function answersHTML() {
   return `<div class="answers"><button class="btn btn-bad" id="rv-no">${label('didntKnow')}</button><button class="btn btn-good" id="rv-yes">${label('knew')}</button></div>`;
@@ -578,6 +782,14 @@ function wireAnswers() { $('#rv-yes').onclick = () => answer(true); $('#rv-no').
 function flip() {
   if (!S || S.flipped) return;
   S.flipped = true;
+  if (section === 'tenses') {                 // re-render to show the typing result on the back
+    renderReview();
+    $('#flash')?.classList.remove('flipped');
+    requestAnimationFrame(() => $('#flash')?.classList.add('flipped'));
+    const sug = S.typed ? (S.typed.res === 'ok' ? '#rv-yes' : '#rv-no') : '#rv-yes';
+    $(sug)?.classList.add('suggest'); $(sug)?.focus({ preventScroll: true });
+    return;
+  }
   const id = S.queue[S.i], w = WORDS.get(id);
   $('#flash')?.classList.add('flipped');
   document.querySelector('.face.front')?.setAttribute('aria-hidden', 'true');
@@ -588,8 +800,8 @@ function flip() {
 }
 function answer(correct) {
   if (!S || !S.flipped) return;
-  const v = V(), id = S.queue[S.i], t = today(), first = !S.firstSeen.has(id);
-  S.undo.push({ id, prog: clone(v.prog[id]), newLog: v.newLog[t] || 0, day: clone(v.days[t] || { r: 0, ok: 0 }), i: S.i, qlen: S.queue.length, correct: S.correct, wrong: S.wrong, first, retryHad: S.retry.has(id) });
+  const v = SEC(), id = S.queue[S.i], t = today(), first = !S.firstSeen.has(id);
+  S.undo.push({ id, prog: clone(v.prog[id]), newLog: v.newLog[t] || 0, day: clone(v.days[t] || { r: 0, ok: 0 }), i: S.i, qlen: S.queue.length, correct: S.correct, wrong: S.wrong, first, retryHad: S.retry.has(id), person: S.persons[S.i] });
   if (S.undo.length > 30) S.undo.shift();
   if (first) {
     S.firstSeen.add(id);
@@ -604,18 +816,19 @@ function answer(correct) {
   }
   if (!correct) { S.queue.push(id); S.retry.add(id); }
   save();
-  S.i++; S.flipped = false; S.spokeFor = null;
+  S.i++; S.flipped = false; S.spokeFor = null; S.typed = null;
   renderReview();
 }
 function undo() {
   if (!S || !S.undo.length) return;
-  const u = S.undo.pop(), v = V(), t = today();
+  const u = S.undo.pop(), v = SEC(), t = today();
   if (u.prog === undefined) delete v.prog[u.id]; else v.prog[u.id] = u.prog;
   v.newLog[t] = u.newLog; v.days[t] = u.day;
   S.queue.length = u.qlen; S.i = u.i; S.correct = u.correct; S.wrong = u.wrong;
+  S.persons.length = u.i; S.persons[u.i] = u.person;
   if (u.first) S.firstSeen.delete(u.id);
   if (!u.retryHad) S.retry.delete(u.id);
-  S.flipped = true; S.spokeFor = u.id;
+  S.flipped = true; S.spokeFor = u.id; S.typed = null;
   save(); renderReview();
 }
 document.addEventListener('keydown', e => {
@@ -630,11 +843,11 @@ document.addEventListener('keydown', e => {
 let filter = 'all';
 const LIMIT = 300;
 function renderCards() {
-  if (!deckKey) { showScreen('levels'); return; }
-  document.querySelectorAll('[data-back-levels]').forEach(b => { b.innerHTML = ICON.back + label('levels'); });
-  const ids = deckIds(deckKey), sm = summarize(deckKey), l = L1() || 'en';
+  if (!deckKey) { showScreen(section === 'tenses' ? 'units' : 'levels'); return; }
+  document.querySelectorAll('[data-back-levels]').forEach(b => { b.innerHTML = ICON.back + label(section === 'tenses' ? 'secTenses' : 'levels'); });
+  const ids = idsFor(deckKey), sm = summarize(deckKey), l = L1() || 'en';
   $('#h-cards').innerHTML = `<span dir="ltr">${esc(deckTitle())}</span>`;
-  $('#cards-total').innerHTML = `<span dir="ltr">${esc(I.es('wordCount', { n: ids.length }))}</span>`;
+  $('#cards-total').innerHTML = `<span dir="ltr">${esc(section === 'tenses' ? I.es('verbCount', { n: ids.length, verbs: ids.length }) : I.es('wordCount', { n: ids.length }))}</span>`;
   $('#search').placeholder = I.t('searchPh');
   $('#search').setAttribute('lang', l);
   const chipDefs = [['all', I.es('fAll'), ids.length], ['0', I.es('fNew'), sm.counts[0]]]
@@ -643,48 +856,82 @@ function renderCards() {
   $('#chips').innerHTML = chipDefs.map(([k, name, n]) => `<button type="button" class="chip" dir="ltr" data-f="${k}" aria-pressed="${filter === k}">${esc(name)} (${n})</button>`).join('');
   $('#chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { filter = b.dataset.f; renderCards(); });
   const q = $('#search').value.trim(), qEs = fold(q), qL = normFa(q);
-  const match = w => !q || fold(w.es).includes(qEs) || normFa(gloss(w)).includes(qL);
   const coll = new Intl.Collator('es', { sensitivity: 'base' });
-  let list = ids.map(id => WORDS.get(id)).filter(Boolean);
-  if (filter !== 'all') list = list.filter(w => boxOf(w.id) === +filter);
-  list = list.filter(match).sort((a, b) => coll.compare(bare(a.es), bare(b.es)));
-  $('#list-count').innerHTML = q || filter !== 'all' ? `<span dir="ltr">${esc(I.es('results', { n: list.length, results: list.length }))}</span>` : '';
-  if (!list.length) { $('#list').innerHTML = `<div class="empty" lang="${l}">${esc(I.t(q ? 'nothingFound' : 'emptyBox'))}</div>`; return; }
-  const shown = list.slice(0, LIMIT);
-  $('#list').innerHTML = shown.map(w => {
-    const b = boxOf(w.id);
+  // one row per card: a word, or a verb in this tense
+  let rows = ids.map(id => {
+    if (section === 'tenses') { const { verb } = parseCard(id); return { id, es: verb, w: VERB_WORD.get(verb) }; }
+    const w = WORDS.get(id); return w ? { id, es: w.es, w } : null;
+  }).filter(Boolean);
+  if (filter !== 'all') rows = rows.filter(r => boxOf(r.id) === +filter);
+  rows = rows.filter(r => !q || fold(r.es).includes(qEs) || normFa(gloss(r.w)).includes(qL)).sort((a, b) => coll.compare(bare(a.es), bare(b.es)));
+  $('#list-count').innerHTML = q || filter !== 'all' ? `<span dir="ltr">${esc(I.es('results', { n: rows.length, results: rows.length }))}</span>` : '';
+  if (!rows.length) { $('#list').innerHTML = `<div class="empty" lang="${l}">${esc(I.t(q ? 'nothingFound' : 'emptyBox'))}</div>`; return; }
+  const shown = rows.slice(0, LIMIT);
+  $('#list').innerHTML = shown.map(r => {
+    const b = boxOf(r.id);
     const badge = b === 0 ? '<span class="badge new">·</span>' : b === MASTERED ? '<span class="badge mastered">✓</span>' : `<span class="badge" style="--bx:${BOX_COLORS[b]}">${b}</span>`;
-    return `<button type="button" class="item" data-id="${esc(w.id)}"><span class="t"><span class="lat" lang="es">${esc(w.es)}</span><span class="f" lang="${l}" dir="auto">${esc(gloss(w))}</span></span>${deckKey === 'MIX' ? `<span class="badge lv">${w.lv}</span>` : ''}${badge}</button>`;
-  }).join('') + (list.length > LIMIT ? `<div class="list-more" lang="${l}">${esc(I.t('moreItems', { n: list.length - LIMIT }))}</div>` : '');
-  $('#list').querySelectorAll('.item').forEach(b => b.onclick = () => openWord(b.dataset.id));
+    return `<button type="button" class="item" data-id="${esc(r.id)}"><span class="t"><span class="lat" lang="es">${esc(r.es)}</span><span class="f" lang="${l}" dir="auto">${rich(gloss(r.w))}</span></span>${section === 'vocab' && deckKey === 'MIX' ? `<span class="badge lv">${r.w.lv}</span>` : ''}${badge}</button>`;
+  }).join('') + (rows.length > LIMIT ? `<div class="list-more" lang="${l}">${esc(I.t('moreItems', { n: rows.length - LIMIT }))}</div>` : '');
+  $('#list').querySelectorAll('.item').forEach(b => b.onclick = () => (section === 'tenses' ? openVerb(b.dataset.id) : openWord(b.dataset.id)));
 }
 $('#search').addEventListener('input', renderCards);
 
+function statusText(p) { return !p || p.b === 0 ? I.t('stNew') : p.b === MASTERED ? I.t('stMastered') : I.t('stBox', { n: p.b }); }
 function openWord(id) {
   const w = WORDS.get(id), l = L1() || 'en', p = V().prog[id];
-  const status = !p || p.b === 0 ? I.t('stNew') : p.b === MASTERED ? I.t('stMastered') : I.t('stBox', { n: p.b });
   const sheet = openSheet(`
     <div class="word-view">
       <button class="speak-inline" type="button" id="w-speak" aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>
       <div style="flex:1;min-width:0">
         <div class="lat big" lang="es">${esc(w.es)}</div>
         <div class="wipa ipa">${esc(ipa(w.es))}</div>
-        <div class="wl1" lang="${l}" dir="auto">${esc(gloss(w))}</div>
+        <div class="wl1" lang="${l}" dir="auto">${rich(gloss(w))}</div>
         <div class="wpos" lang="${l}">${esc(posName(w))} · ${esc(w.lv)}</div>
-        ${noteOf(w) ? `<div class="wnote" lang="${l}" dir="auto">${esc(noteOf(w))}</div>` : ''}
+        ${noteOf(w) ? `<div class="wnote" lang="${l}" dir="auto">${rich(noteOf(w))}</div>` : ''}
       </div>
     </div>
-    <p class="prose" lang="${l}">${esc(status)}</p>
+    <p class="prose" lang="${l}">${esc(statusText(p))}</p>
     <button type="button" class="btn btn-ghost" id="w-close" style="width:100%">${label('close')}</button>`);
   sheet.querySelector('#w-speak').onclick = () => say(w.es);
   sheet.querySelector('#w-close').onclick = closeSheet;
 }
+function openVerb(id) {
+  const { unit: u, verb } = parseCard(id), l = L1() || 'en', w = VERB_WORD.get(verb), p = SEC().prog[id];
+  const cells = conjugate(verb, u.tense);
+  const sheet = openSheet(`
+    <div class="word-view">
+      <button class="speak-inline" type="button" id="w-speak" aria-label="${esc(I.es('listen'))}">${ICON.speak}</button>
+      <div style="flex:1;min-width:0">
+        <div class="lat big" lang="es">${esc(verb)}</div>
+        ${w ? `<div class="wl1" lang="${l}" dir="auto">${rich(gloss(w))}</div>` : ''}
+        <div class="wpos" dir="ltr">${esc(u.name.es)}</div>
+      </div>
+    </div>
+    ${paradigmHTML(verb, u.tense)}
+    <p class="prose" lang="${l}">${esc(statusText(p))}</p>
+    <button type="button" class="btn btn-ghost" id="w-close" style="width:100%">${label('close')}</button>`);
+  sheet.querySelector('#w-speak').onclick = () => say(cells.map((c, i) => spokenForm(u.tense, i, c[0])).join(', '));
+  sheet.querySelector('#w-close').onclick = closeSheet;
+}
 
 /* ---------------------------------------------------------------- settings */
+function stepper(id, value) {
+  return `<div class="stepper"><button type="button" id="${id}-minus" aria-label="−">−</button><output>${value}</output><button type="button" id="${id}-plus" aria-label="+">+</button></div>`;
+}
+function wireStepper(id, obj) {
+  const step = delta => {
+    let idx = NP_STEPS.findIndex(v => v >= obj.newPerDay); if (idx < 0) idx = NP_STEPS.length - 1;
+    if (NP_STEPS[idx] !== obj.newPerDay && delta < 0) idx++;
+    idx = Math.min(NP_STEPS.length - 1, Math.max(0, idx + delta));
+    obj.newPerDay = NP_STEPS[idx]; save(); renderSettings();
+  };
+  $(`#${id}-minus`).onclick = () => step(-1);
+  $(`#${id}-plus`).onclick = () => step(1);
+}
 function renderSettings() {
   $('#settings-back').innerHTML = ICON.back + label(settingsReturn === 'deck' ? 'back' : 'home');
   $('#h-settings').innerHTML = label('settings');
-  const st = V().settings, l = L1() || 'en', info = L1_INFO[l];
+  const st = V().settings, ts = profile.tenses.settings, l = L1() || 'en', info = L1_INFO[l];
   const voices = tts.castilianVoices();
   const sel = tts.pickVoice(st.voice);
   const voiceStatus = !tts.supported() ? `<div class="voice-status warn" lang="${l}">${esc(I.t('voiceUnsupported'))}</div>`
@@ -701,7 +948,7 @@ function renderSettings() {
         </div></div></div>
       <div class="row">
         <div class="lbl">${label('sNewPerDay')}<small lang="${l}">${esc(I.t('sNewHelp'))}</small></div>
-        <div class="stepper"><button type="button" id="np-minus" aria-label="−">−</button><output id="np-val">${st.newPerDay}</output><button type="button" id="np-plus" aria-label="+">+</button></div>
+        ${stepper('np', st.newPerDay)}
       </div>
       <div class="row">
         <div class="lbl">${label('sAutoSpeak')}<small lang="${l}">${esc(I.t('sAutoHelp'))}</small></div>
@@ -711,8 +958,29 @@ function renderSettings() {
         <div class="lbl">${label('sIpa')}<small lang="${l}">${esc(I.t('sIpaHelp'))} <span class="ipa">${esc(ipa('el cielo'))}</span></small></div>
         <label class="switch"><input type="checkbox" id="show-ipa" ${profile.showIpa ? 'checked' : ''} aria-label="${esc(I.es('sIpa'))}"><span></span></label>
       </div>
-      <div class="row"><div class="lbl">${label('sVoice')}
-        ${voices.length > 1 ? `<select class="select" id="voice-sel" style="margin-top:8px">${voices.map(v => `<option value="${esc(v.voiceURI)}" ${sel && sel.voiceURI === v.voiceURI ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>` : sel ? `<small dir="ltr">${esc(sel.name)}</small>` : ''}
+    </div>
+
+    <div class="group">
+      <h3>${label('secTenses')}</h3>
+      <div class="row"><div class="lbl">${label('sAnswerMode')}<small lang="${l}">${esc(I.t('sAnswerHelp'))}</small>
+        <div class="seg" id="mode-seg" role="group" style="margin-top:8px">
+          <button type="button" data-mode="type">${label('modeType')}</button>
+          <button type="button" data-mode="reveal">${label('showAnswer')}</button>
+        </div></div></div>
+      <div class="row">
+        <div class="lbl">${label('sCardsPerDay')}<small lang="${l}">${esc(I.t('sCardsHelp'))}</small></div>
+        ${stepper('tp', ts.newPerDay)}
+      </div>
+      <div class="row">
+        <div class="lbl">${label('sAutoSpeak')}<small lang="${l}">${esc(I.t('sAutoHelp'))}</small></div>
+        <label class="switch"><input type="checkbox" id="t-auto-speak" ${ts.autoSpeak ? 'checked' : ''} aria-label="${esc(I.es('sAutoSpeak'))}"><span></span></label>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>${label('sVoice')}</h3>
+      <div class="row"><div class="lbl">
+        ${voices.length > 1 ? `<select class="select" id="voice-sel">${voices.map(v => `<option value="${esc(v.voiceURI)}" ${sel && sel.voiceURI === v.voiceURI ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>` : sel ? `<small dir="ltr">${esc(sel.name)}</small>` : ''}
         ${voiceStatus}</div>
         <button type="button" class="btn btn-ghost btn-small" id="voice-test" style="flex:none">${label('voiceTest')}</button>
       </div>
@@ -756,7 +1024,10 @@ function renderSettings() {
 
     <div class="group">
       <h3>${label('sReset')}</h3>
-      <div class="btn-row" style="padding:10px 0 14px"><button class="btn btn-danger btn-small" id="reset-vocab" type="button">${label('resetBtn')}</button></div>
+      <div class="btn-row" style="padding:10px 0 14px;flex-direction:column">
+        <button class="btn btn-danger btn-small" id="reset-vocab" type="button">${label('resetBtn')}</button>
+        <button class="btn btn-danger btn-small" id="reset-tenses" type="button">${label('resetTensesBtn')}</button>
+      </div>
     </div>
     <p class="prose" style="text-align:center">${esc(I.es('version'))} ${APP_VERSION}</p>`;
 
@@ -765,15 +1036,14 @@ function renderSettings() {
     b.setAttribute('aria-pressed', b.dataset.dir === st.direction);
     b.onclick = () => { st.direction = b.dataset.dir; save(); renderSettings(); };
   });
-  const step = delta => {
-    let idx = NP_STEPS.findIndex(v => v >= st.newPerDay); if (idx < 0) idx = NP_STEPS.length - 1;
-    if (NP_STEPS[idx] !== st.newPerDay && delta < 0) idx++;
-    idx = Math.min(NP_STEPS.length - 1, Math.max(0, idx + delta));
-    st.newPerDay = NP_STEPS[idx]; save(); renderSettings();
-  };
-  $('#np-minus').onclick = () => step(-1);
-  $('#np-plus').onclick = () => step(1);
+  root.querySelectorAll('#mode-seg button').forEach(b => {
+    b.setAttribute('aria-pressed', b.dataset.mode === ts.answerMode);
+    b.onclick = () => { ts.answerMode = b.dataset.mode; save(); renderSettings(); };
+  });
+  wireStepper('np', st);
+  wireStepper('tp', ts);
   $('#auto-speak').onchange = e => { st.autoSpeak = e.target.checked; save(); };
+  $('#t-auto-speak').onchange = e => { ts.autoSpeak = e.target.checked; save(); };
   $('#show-ipa').onchange = e => { profile.showIpa = e.target.checked; save(); };
   $('#hints').onchange = e => { profile.hints = e.target.checked; save(); render(); };
   $('#voice-sel')?.addEventListener('change', e => { st.voice = e.target.value; save(); say('Hola, ¿qué tal?'); });
@@ -786,6 +1056,11 @@ function renderSettings() {
   $('#reset-vocab').onclick = () => {
     if (!confirm(I.t('resetConfirm', { name: USERS[user].name }))) return;
     profile.vocab = { ...freshProfile().vocab, settings: V().settings };
+    save(); toast(I.t('resetDone')); render();
+  };
+  $('#reset-tenses').onclick = () => {
+    if (!confirm(I.t('resetTensesConfirm', { name: USERS[user].name }))) return;
+    profile.tenses = { ...freshProfile().tenses, settings: profile.tenses.settings };
     save(); toast(I.t('resetDone')); render();
   };
   checkPersist();
